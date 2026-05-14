@@ -119,7 +119,7 @@ export default function SearchOverlay({
   };
 
   const executeSelected = async () => {
-    const item = results[selectedIndex];
+    const item = flatResults[selectedIndex];
     if (!item) return;
     try {
       await executeSearchResult(item.id, item.result_type, false);
@@ -140,6 +140,9 @@ export default function SearchOverlay({
   const sortedGroupEntries = Object.entries(grouped).sort(
     (a, b) => typeOrder.indexOf(a[0]) - typeOrder.indexOf(b[0]),
   );
+
+  // 构建展示顺序的扁平列表，确保视觉选中与执行取到的是同一项
+  const flatResults = sortedGroupEntries.flatMap(([, items]) => items);
 
   // Compute flat index for selected item
   let flatIndex = -1;
