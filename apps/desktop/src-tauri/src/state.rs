@@ -2,10 +2,13 @@ use std::sync::Mutex;
 
 use rusqlite::Connection;
 
-use crate::services::{ClipboardService, HotkeyService, QuickLinkService, SettingsService};
+use crate::services::{
+    AppShortcutService, ClipboardService, HotkeyService, QuickLinkService, SettingsService,
+};
 use omni_core::{AppResult, AppSettings, TargetPlatform};
 use omni_platform::{
-    DefaultClipboardAdapter, DefaultHotkeyAdapter, DefaultPasteAdapter, DefaultUrlOpener,
+    DefaultAppLauncher, DefaultAppMetadataReader, DefaultClipboardAdapter, DefaultHotkeyAdapter,
+    DefaultPasteAdapter, DefaultUrlOpener,
 };
 use omni_storage::open_database;
 
@@ -17,6 +20,7 @@ pub struct AppState {
     pub hotkey_service: Mutex<HotkeyService<DefaultHotkeyAdapter>>,
     pub clipboard_service: ClipboardService,
     pub quick_link_service: QuickLinkService,
+    pub app_shortcut_service: AppShortcutService,
 }
 
 impl AppState {
@@ -37,6 +41,11 @@ impl AppState {
         let quick_link_service =
             QuickLinkService::new(Box::new(DefaultUrlOpener::default()));
 
+        let app_shortcut_service = AppShortcutService::new(
+            Box::new(DefaultAppLauncher::default()),
+            Box::new(DefaultAppMetadataReader::default()),
+        );
+
         Ok(Self {
             app_name: omni_core::APP_NAME,
             platform,
@@ -45,6 +54,7 @@ impl AppState {
             hotkey_service: Mutex::new(hotkey_service),
             clipboard_service,
             quick_link_service,
+            app_shortcut_service,
         })
     }
 
@@ -62,18 +72,46 @@ impl AppState {
             .connection
             .lock()
             .map_err(|_| omni_core::AppError::database("数据库连接状态异常"))?;
+
         let saved = self
             .settings_service
             .update_settings(&connection, settings)?;
 
+        let app_bindings = self
+            .app_shortcut_service
+            .collect_hotkey_bindings(&connection)?;
+
         self.hotkey_service
             .lock()
             .map_err(|_| omni_core::AppError::platform("快捷键服务状态异常"))?
-            .refresh_hotkeys(&saved.hotkeys, &[])?;
+            .refresh_hotkeys(&saved.hotkeys, &app_bindings)?;
 
-        self.clipboard_service.run_cleanup(&connection, &saved.clipboard)?;
+        self.clipboard_service
+            .run_cleanup(&connection, &saved.clipboard)?;
 
         Ok(saved)
+    }
+
+    pub fn refresh_app_hotkeys(&self) -> AppResult<()> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| omni_core::AppError::database("数据库连接状态异常"))?;
+
+        let settings = self
+            .settings_service
+            .load_or_initialize(&connection, self.platform)?;
+
+        let app_bindings = self
+            .app_shortcut_service
+            .collect_hotkey_bindings(&connection)?;
+
+        self.hotkey_service
+            .lock()
+            .map_err(|_| omni_core::AppError::platform("快捷键服务状态异常"))?
+            .refresh_hotkeys(&settings.hotkeys, &app_bindings)?;
+
+        Ok(())
     }
 
     pub fn reset_settings(&self) -> AppResult<AppSettings> {

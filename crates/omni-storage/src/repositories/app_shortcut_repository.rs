@@ -108,6 +108,103 @@ impl<'a> AppShortcutRepository<'a> {
 
         Ok(())
     }
+
+    pub fn list_all(&self) -> AppResult<Vec<AppShortcut>> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT id, name, app_path, app_identifier, icon_path, aliases, group_name, description, enabled, hotkey, sort_weight, launch_count, last_launched_at, created_at, updated_at FROM app_shortcuts ORDER BY sort_weight DESC, updated_at DESC",
+            )
+            .map_err(map_rusqlite_error)?;
+
+        let rows = statement
+            .query_map([], map_app_shortcut)
+            .map_err(map_rusqlite_error)?;
+
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(map_rusqlite_error)
+    }
+
+    pub fn list_enabled_with_hotkey(&self) -> AppResult<Vec<AppShortcut>> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT id, name, app_path, app_identifier, icon_path, aliases, group_name, description, enabled, hotkey, sort_weight, launch_count, last_launched_at, created_at, updated_at FROM app_shortcuts WHERE enabled = 1 AND hotkey IS NOT NULL AND hotkey != '' ORDER BY sort_weight DESC, updated_at DESC",
+            )
+            .map_err(map_rusqlite_error)?;
+
+        let rows = statement
+            .query_map([], map_app_shortcut)
+            .map_err(map_rusqlite_error)?;
+
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(map_rusqlite_error)
+    }
+
+    pub fn search(
+        &self,
+        query: Option<&str>,
+        group: Option<&str>,
+        enabled_only: bool,
+        limit: usize,
+        offset: usize,
+    ) -> AppResult<Vec<AppShortcut>> {
+        let mut sql = String::from(
+            "SELECT id, name, app_path, app_identifier, icon_path, aliases, group_name, description, enabled, hotkey, sort_weight, launch_count, last_launched_at, created_at, updated_at FROM app_shortcuts WHERE 1=1",
+        );
+        let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+
+        if enabled_only {
+            sql.push_str(" AND enabled = 1");
+        }
+
+        if let Some(g) = group {
+            let trimmed = g.trim();
+            if !trimmed.is_empty() {
+                param_values.push(Box::new(trimmed.to_string()));
+                let idx = param_values.len();
+                sql.push_str(&format!(" AND group_name = ?{idx}"));
+            }
+        }
+
+        if let Some(q) = query {
+            let trimmed = q.trim();
+            if !trimmed.is_empty() {
+                let pattern = format!("%{trimmed}%");
+                param_values.push(Box::new(pattern.clone()));
+                let idx1 = param_values.len();
+                param_values.push(Box::new(pattern.clone()));
+                let idx2 = param_values.len();
+                param_values.push(Box::new(pattern));
+                let idx3 = param_values.len();
+                sql.push_str(&format!(
+                    " AND (name LIKE ?{idx1} OR aliases LIKE ?{idx2} OR group_name LIKE ?{idx3} OR description LIKE ?{idx2} OR app_path LIKE ?{idx2})"
+                ));
+            }
+        }
+
+        sql.push_str(" ORDER BY sort_weight DESC, updated_at DESC");
+
+        param_values.push(Box::new(limit as i64));
+        let limit_idx = param_values.len();
+        sql.push_str(&format!(" LIMIT ?{limit_idx}"));
+
+        param_values.push(Box::new(offset as i64));
+        let offset_idx = param_values.len();
+        sql.push_str(&format!(" OFFSET ?{offset_idx}"));
+
+        let params: Vec<&dyn rusqlite::types::ToSql> =
+            param_values.iter().map(|p| p.as_ref()).collect();
+
+        let mut statement = self.connection.prepare(&sql).map_err(map_rusqlite_error)?;
+
+        let rows = statement
+            .query_map(params.as_slice(), map_app_shortcut)
+            .map_err(map_rusqlite_error)?;
+
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(map_rusqlite_error)
+    }
 }
 
 fn map_app_shortcut(row: &Row<'_>) -> rusqlite::Result<AppShortcut> {

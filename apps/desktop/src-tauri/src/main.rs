@@ -78,6 +78,13 @@ fn main() {
             commands::delete_quick_link,
             commands::open_quick_link,
             commands::fetch_quick_link_icon,
+            commands::list_app_shortcuts,
+            commands::create_app_shortcut,
+            commands::update_app_shortcut,
+            commands::delete_app_shortcut,
+            commands::launch_app_shortcut,
+            commands::validate_app_shortcut_path,
+            commands::read_app_metadata,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run tauri application");

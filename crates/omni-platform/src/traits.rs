@@ -1,12 +1,13 @@
 use omni_core::AppResult;
+use serde::Serialize;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HotkeyRegistration {
     pub action: String,
     pub accelerator: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AppMetadata {
     pub name: Option<String>,
     pub bundle_identifier: Option<String>,
