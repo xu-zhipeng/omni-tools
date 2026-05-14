@@ -3,8 +3,6 @@ use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use omni_core::{AppError, AppResult};
@@ -13,6 +11,12 @@ use crate::traits::{
     AppLauncher, AppMetadata, AppMetadataReader, ClipboardAdapter, HotkeyAdapter,
     HotkeyRegistration, PasteAdapter, UrlOpener,
 };
+
+// macOS 专属：全局快捷键监听（仅 macOS 目标编译）
+#[cfg(target_os = "macos")]
+pub mod hotkey;
+#[cfg(target_os = "macos")]
+pub use hotkey::start_hotkey_listener;
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MacOsClipboardAdapter;
@@ -166,12 +170,32 @@ impl AppLauncher for MacOsAppLauncher {
         app_path: Option<&str>,
         app_identifier: Option<&str>,
     ) -> AppResult<()> {
-        if let Some(identifier) = app_identifier
+        let identifier = app_identifier
             .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
+            .filter(|value| !value.is_empty());
+        let path = app_path.map(str::trim).filter(|value| !value.is_empty());
+
+        // 1) 有 bundle identifier 时优先尝试聚焦已有窗口
+        if let Some(bundle_id) = identifier {
+            // 用 osascript 激活已运行的应用
+            let status = Command::new("osascript")
+                .args([
+                    "-e",
+                    &format!(
+                        "tell application id \"{bundle_id}\" to activate"
+                    ),
+                ])
+                .status();
+
+            if let Ok(status) = status {
+                if status.success() {
+                    return Ok(());
+                }
+            }
+
+            // 聚焦失败，回退启动
             let status = Command::new("open")
-                .args(["-b", identifier])
+                .args(["-b", bundle_id])
                 .status()
                 .map_err(|error| {
                     AppError::platform(format!("按 bundle identifier 启动应用失败：{error}"))
@@ -182,17 +206,40 @@ impl AppLauncher for MacOsAppLauncher {
             }
         }
 
-        if let Some(path) = app_path.map(str::trim).filter(|value| !value.is_empty()) {
-            if !Path::new(path).exists() {
+        // 2) 有路径时尝试按路径聚焦/启动
+        if let Some(app_path) = path {
+            if !Path::new(app_path).exists() {
                 return Err(AppError::InvalidAppPath {
-                    path: path.to_string(),
+                    path: app_path.to_string(),
                 });
             }
 
+            // 先从路径提取 bundle name 尝试聚焦
+            if let Some(file_stem) = Path::new(app_path).file_stem().and_then(|s| s.to_str()) {
+                let escaped = file_stem.replace('"', "\\\"");
+                let status = Command::new("osascript")
+                    .args([
+                        "-e",
+                        &format!(
+                            "tell application \"{escaped}\" to activate"
+                        ),
+                    ])
+                    .status();
+
+                if let Ok(status) = status {
+                    if status.success() {
+                        return Ok(());
+                    }
+                }
+            }
+
+            // 聚焦失败，启动应用
             let status = Command::new("open")
-                .args(["-a", path])
+                .args(["-a", app_path])
                 .status()
-                .map_err(|error| AppError::platform(format!("按应用路径启动应用失败：{error}")))?;
+                .map_err(|error| {
+                    AppError::platform(format!("按应用路径启动应用失败：{error}"))
+                })?;
 
             if status.success() {
                 return Ok(());
@@ -229,45 +276,75 @@ impl AppMetadataReader for MacOsAppMetadataReader {
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned);
 
-        let name = normalized_path
-            .as_deref()
-            .and_then(|value| Path::new(value).file_stem())
-            .and_then(|value| value.to_str())
-            .map(ToOwned::to_owned)
-            .or_else(|| bundle_identifier.clone());
+        // 使用 mdls 从 .app bundle 读取 Spotlight 元数据
+        let (md_name, md_id, md_icon) = if let Some(ref p) = normalized_path {
+            read_mdls_metadata(p).unwrap_or_default()
+        } else {
+            (None, None, None)
+        };
+
+        let name = md_name.or_else(|| {
+            normalized_path
+                .as_deref()
+                .and_then(|value| Path::new(value).file_stem())
+                .and_then(|value| value.to_str())
+                .map(ToOwned::to_owned)
+                .or_else(|| bundle_identifier.clone())
+        });
 
         Ok(AppMetadata {
             name,
-            bundle_identifier,
-            icon_path: normalized_path,
+            bundle_identifier: md_id.or(bundle_identifier),
+            icon_path: md_icon.or(normalized_path),
         })
     }
 }
 
-/// macOS 全局快捷键监听（占位实现）。
+/// 调用 `mdls` 读取应用 bundle 的 Spotlight 元数据。
 ///
-/// macOS 需要辅助功能权限才能注册全局快捷键，当前版本暂未实现真正的
-/// 全局快捷键注册，仅保持通道存活以便监听线程响应重载信号。
-pub fn start_hotkey_listener(
-    registrations: Vec<(String, String)>,
-    stop: Arc<AtomicBool>,
-) -> Result<mpsc::Receiver<crate::traits::HotkeyEvent>, String> {
-    let (tx, rx) = mpsc::channel();
+/// 返回 `(display_name, bundle_identifier, icon_file)`。
+fn read_mdls_metadata(app_path: &str) -> Option<(Option<String>, Option<String>, Option<String>)> {
+    let output = Command::new("mdls")
+        .args([
+            "-name", "kMDItemDisplayName",
+            "-name", "kMDItemCFBundleIdentifier",
+            "-name", "kMDItemIconFile",
+            app_path,
+        ])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
 
-    std::thread::spawn(move || {
-        // 保持引用使通道不关闭，直到收到停止信号
-        let _tx = tx;
-        let _registrations = registrations;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut name = None;
+    let mut bundle_id = None;
+    let mut icon_file = None;
 
-        loop {
-            if stop.load(Ordering::Relaxed) {
-                break;
+    for line in stdout.lines() {
+        let line = line.trim();
+        if let Some(val) = line.strip_prefix("kMDItemDisplayName = ") {
+            name = Some(parse_mdls_value(val).to_owned());
+        } else if let Some(val) = line.strip_prefix("kMDItemCFBundleIdentifier = ") {
+            bundle_id = Some(parse_mdls_value(val).to_owned());
+        } else if let Some(val) = line.strip_prefix("kMDItemIconFile = ") {
+            let icon = parse_mdls_value(val).to_owned();
+            if !icon.is_empty() {
+                icon_file = Some(icon);
             }
-            std::thread::sleep(std::time::Duration::from_millis(200));
         }
-    });
+    }
 
-    Ok(rx)
+    let has_any = name.is_some() || bundle_id.is_some() || icon_file.is_some();
+    if has_any { Some((name, bundle_id, icon_file)) } else { None }
+}
+
+/// 解析 mdls 输出中的值（去掉引号、null 等）。
+fn parse_mdls_value(value: &str) -> &str {
+    let v = value.trim();
+    if v == "(null)" || v == "<null>" || v == "(\n)" {
+        return "";
+    }
+    v.trim_matches('"').trim_matches('\'')
 }
 
 fn build_change_token(value: &str) -> String {
