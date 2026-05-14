@@ -13,6 +13,12 @@ pub enum CloseBehavior {
     HideToTray,
 }
 
+impl Default for CloseBehavior {
+    fn default() -> Self {
+        Self::Ask
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemeMode {
@@ -174,6 +180,7 @@ impl Default for SearchSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
+    #[serde(default)]
     pub close_behavior: CloseBehavior,
     pub theme: ThemeMode,
     pub language: AppLanguage,
