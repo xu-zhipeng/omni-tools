@@ -12,3 +12,17 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 omni-core = { path = "../omni-core" }
+
+# Windows 平台适配（仅 Windows 目标编译）
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_DataExchange",
+    "Win32_System_Environment",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
