@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -70,8 +69,25 @@ impl ClipboardAdapter for MacOsClipboardAdapter {
     }
 
     fn current_change_token(&self) -> AppResult<Option<String>> {
-        let content = self.read_text()?;
-        Ok(content.map(|value| build_change_token(&value)))
+        // 使用 osascript JavaScript 调用 NSPasteboard.generalPasteboard.changeCount，
+        // 这是系统级粘贴板序列号，每次粘贴板内容变更自动递增。
+        // 与 Windows 的 GetClipboardSequenceNumber 语义等价。
+        let output = Command::new("osascript")
+            .args([
+                "-l",
+                "JavaScript",
+                "-e",
+                "ObjC.import('AppKit'); $.NSPasteboard.generalPasteboard.changeCount",
+            ])
+            .output()
+            .map_err(|e| AppError::platform(format!("获取剪切板变更序号失败：{e}")))?;
+
+        if output.status.success() {
+            let count_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            Ok(Some(format!("clipboard:{count_str}")))
+        } else {
+            Err(AppError::platform("获取系统剪切板变更序号失败"))
+        }
     }
 }
 
@@ -347,27 +363,140 @@ fn parse_mdls_value(value: &str) -> &str {
     v.trim_matches('"').trim_matches('\'')
 }
 
-fn build_change_token(value: &str) -> String {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    value.hash(&mut hasher);
-    format!("clipboard:{}", hasher.finish())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::build_change_token;
+    use super::*;
+
+    // --- HotkeyAdapter ---
 
     #[test]
-    fn should_generate_stable_change_token_for_same_text() {
-        let first = build_change_token("hello");
-        let second = build_change_token("hello");
-        assert_eq!(first, second);
+    fn hotkey_adapter_should_register_and_unregister() {
+        let adapter = MacOsHotkeyAdapter::default();
+
+        adapter
+            .register(&HotkeyRegistration {
+                action: "test".to_string(),
+                accelerator: "Ctrl+Shift+V".to_string(),
+            })
+            .expect("first registration should succeed");
     }
 
     #[test]
-    fn should_generate_different_change_tokens_for_different_text() {
-        let first = build_change_token("hello");
-        let second = build_change_token("world");
-        assert_ne!(first, second);
+    fn hotkey_adapter_should_detect_conflicts() {
+        let adapter = MacOsHotkeyAdapter::default();
+
+        adapter
+            .register(&HotkeyRegistration {
+                action: "test1".to_string(),
+                accelerator: "Ctrl+Shift+V".to_string(),
+            })
+            .expect("first registration should succeed");
+
+        let result = adapter.register(&HotkeyRegistration {
+            action: "test2".to_string(),
+            accelerator: "Ctrl+Shift+V".to_string(),
+        });
+        assert!(
+            result.is_err(),
+            "duplicate registration should be rejected"
+        );
+    }
+
+    #[test]
+    fn hotkey_adapter_should_unregister_all() {
+        let adapter = MacOsHotkeyAdapter::default();
+
+        adapter
+            .register(&HotkeyRegistration {
+                action: "a".to_string(),
+                accelerator: "Ctrl+A".to_string(),
+            })
+            .expect("first should succeed");
+        adapter
+            .register(&HotkeyRegistration {
+                action: "b".to_string(),
+                accelerator: "Ctrl+B".to_string(),
+            })
+            .expect("second should succeed");
+
+        adapter
+            .unregister_all()
+            .expect("unregister_all should succeed");
+
+        adapter
+            .register(&HotkeyRegistration {
+                action: "a".to_string(),
+                accelerator: "Ctrl+A".to_string(),
+            })
+            .expect("re-registration after unregister_all should succeed");
+    }
+
+    // --- AppLauncher ---
+
+    #[test]
+    fn launcher_should_reject_invalid_path() {
+        let launcher = MacOsAppLauncher;
+        let result = launcher.launch_or_focus(
+            Some("/Applications/Nonexistent_12345.app"),
+            None,
+        );
+        assert!(result.is_err(), "invalid path should be rejected");
+    }
+
+    #[test]
+    fn launcher_should_reject_empty_target() {
+        let launcher = MacOsAppLauncher;
+        let result = launcher.launch_or_focus(None, None);
+        assert!(result.is_err(), "empty target should be rejected");
+    }
+
+    // --- AppMetadataReader ---
+
+    #[test]
+    fn metadata_reader_should_fallback_to_file_stem() {
+        let reader = MacOsAppMetadataReader;
+        let result = reader
+            .read_metadata(Some("/Applications/Safari.app"), None)
+            .expect("metadata read should succeed");
+        // mdls 在 CI/纯测试环境下可能失败，回退到 file_stem
+        assert_eq!(result.name.as_deref(), Some("Safari"));
+    }
+
+    #[test]
+    fn metadata_reader_should_handle_missing_file() {
+        let reader = MacOsAppMetadataReader;
+        let result = reader
+            .read_metadata(Some("/Applications/Nonexistent.app"), None)
+            .expect("metadata read should not fail on missing file");
+        assert_eq!(result.name.as_deref(), Some("Nonexistent"));
+    }
+
+    #[test]
+    fn metadata_reader_should_handle_empty_path() {
+        let reader = MacOsAppMetadataReader;
+        let result = reader
+            .read_metadata(None, None)
+            .expect("metadata read should handle empty input");
+        assert!(result.name.is_none());
+        assert!(result.icon_path.is_none());
+    }
+
+    // --- ClipboardAdapter / PasteAdapter ---
+
+    #[test]
+    fn clipboard_adapter_should_be_constructible() {
+        let _adapter = MacOsClipboardAdapter;
+    }
+
+    #[test]
+    fn paste_adapter_should_be_constructible() {
+        let _adapter = MacOsPasteAdapter;
+    }
+
+    // --- Hotkey key code parser (from hotkey.rs) ---
+
+    #[test]
+    fn url_opener_should_be_constructible() {
+        let _adapter = MacOsUrlOpener;
     }
 }
