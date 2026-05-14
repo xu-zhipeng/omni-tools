@@ -5,6 +5,8 @@
 
 use std::collections::HashMap;
 use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tracing::{info, warn};
 
 /// 全局快捷键事件。
@@ -119,9 +121,11 @@ fn key_name_to_vk(name: &str) -> Result<u16, String> {
 /// 然后进入 `PeekMessageW` 消息循环。当有已注册的快捷键被按下时，
 /// 通过返回的 `Receiver` 发送 `HotkeyEvent`。
 ///
-/// 监听线程会在 `Receiver` 被 Drop 后自动退出并清理注册。
+/// `stop` 为 `Arc<AtomicBool>`，设为 `true` 时线程退出并清理注册。
+/// 监听线程也会在 `Receiver` 被 Drop 后自动退出。
 pub fn start_hotkey_listener(
     registrations: Vec<(String, String)>,
+    stop: Arc<AtomicBool>,
 ) -> Result<mpsc::Receiver<HotkeyEvent>, String> {
     if registrations.is_empty() {
         return Err("没有待注册的快捷键".to_string());
@@ -177,6 +181,12 @@ pub fn start_hotkey_listener(
         let mut msg = MSG::default();
 
         loop {
+            // 检查停止信号
+            if stop.load(Ordering::Relaxed) {
+                info!("快捷键监听线程收到停止信号");
+                break;
+            }
+
             let peeked = unsafe { PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE) };
 
             if peeked.as_bool() {

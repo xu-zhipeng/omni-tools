@@ -52,6 +52,10 @@ fn main() {
     let app_state = AppState::new().expect("failed to initialize application state");
     info!(platform = ?app_state.platform, "application state initialized");
 
+    // 创建快捷键重载通道
+    let (reload_tx, reload_rx) = std::sync::mpsc::channel();
+    *app_state.hotkey_reload_tx.lock().unwrap() = Some(reload_tx);
+
     tauri::Builder::default()
         .manage(app_state)
         .setup(|app| {
@@ -62,10 +66,10 @@ fn main() {
                 clipboard_monitor_loop(handle);
             });
 
-            // 启动全局快捷键监听线程
+            // 启动全局快捷键监听线程（支持运行时重载）
             let handle_hotkey = app.handle().clone();
             std::thread::spawn(move || {
-                if let Err(e) = hotkey_listener_loop(handle_hotkey) {
+                if let Err(e) = hotkey_listener_loop(handle_hotkey, reload_rx) {
                     tracing::error!(%e, "全局快捷键监听线程启动失败");
                 }
             });
@@ -136,44 +140,86 @@ fn clipboard_monitor_loop(handle: tauri::AppHandle) {
     }
 }
 
-fn hotkey_listener_loop(handle: tauri::AppHandle) -> Result<(), String> {
-    let state = handle.state::<AppState>();
-    let registered = state
-        .hotkey_service
-        .lock()
-        .map_err(|_| "快捷键服务状态异常".to_string())?
-        .registered_hotkeys()
-        .clone();
-    drop(state);
+fn hotkey_listener_loop(
+    handle: tauri::AppHandle,
+    reload_rx: std::sync::mpsc::Receiver<()>,
+) -> Result<(), String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
 
-    if registered.is_empty() {
-        info!("没有配置的全局快捷键，跳过监听");
-        return Ok(());
-    }
+    let mut stop_flag: Option<Arc<AtomicBool>> = None;
 
-    let registrations: Vec<(String, String)> = registered.into_iter().collect();
-    let rx = omni_platform::windows::hotkey::start_hotkey_listener(registrations)?;
+    loop {
+        // 清空可能积压的重载信号
+        while reload_rx.try_recv().is_ok() {}
 
-    info!("全局快捷键监听已就绪");
-
-    while let Ok(event) = rx.recv() {
-        // 将应用窗口提到前台（即使被其他窗口覆盖或最小化）
-        if let Some(window) = handle.get_webview_window("main") {
-            let _ = window.unminimize();
-            // Windows 前景窗口策略限制下，短时置顶确保窗口弹出
-            let win = window.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-                let _ = win.set_always_on_top(false);
-            });
-            let _ = window.set_always_on_top(true);
-            let _ = window.set_focus();
+        // 停止旧监听器
+        if let Some(ref stop) = stop_flag {
+            stop.store(true, Ordering::Relaxed);
+            stop_flag = None;
         }
 
-        if let Err(e) = handle.emit("hotkey-triggered", &event.action) {
-            tracing::error!(%e, "发送快捷键事件失败");
+        // 读取当前已注册的快捷键列表
+        let registrations: Vec<(String, String)> = {
+            let state = handle.state::<AppState>();
+            let result = state
+                .hotkey_service
+                .lock()
+                .map_err(|_| "快捷键服务状态异常".to_string())?
+                .registered_hotkeys()
+                .clone()
+                .into_iter()
+                .collect();
+            result
+        };
+
+        if registrations.is_empty() {
+            info!("没有配置的全局快捷键，等待配置变更...");
+            if reload_rx.recv().is_err() {
+                return Ok(());
+            }
+            continue;
+        }
+
+        // 启动新监听器
+        let stop = Arc::new(AtomicBool::new(false));
+        let rx = omni_platform::windows::hotkey::start_hotkey_listener(registrations, stop.clone())?;
+        stop_flag = Some(stop);
+
+        info!("全局快捷键监听已就绪");
+
+        // 事件循环（每隔 200ms 检查重载信号）
+        loop {
+            if reload_rx.try_recv().is_ok() {
+                info!("快捷键配置已变更，重新注册");
+                break;
+            }
+
+            match rx.recv_timeout(std::time::Duration::from_millis(200)) {
+                Ok(event) => {
+                    // 将应用窗口提到前台
+                    if let Some(window) = handle.get_webview_window("main") {
+                        let _ = window.unminimize();
+                        let win = window.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                            let _ = win.set_always_on_top(false);
+                        });
+                        let _ = window.set_always_on_top(true);
+                        let _ = window.set_focus();
+                    }
+
+                    if let Err(e) = handle.emit("hotkey-triggered", &event.action) {
+                        tracing::error!(%e, "发送快捷键事件失败");
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    tracing::warn!("快捷键监听线程异常断开，重新启动");
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    break;
+                }
+            }
         }
     }
-
-    Ok(())
 }

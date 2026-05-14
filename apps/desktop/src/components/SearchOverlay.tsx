@@ -4,20 +4,16 @@ import {
   ClipboardList,
   Globe,
   Terminal,
-  Copy,
-  ExternalLink,
-  Play,
 } from "lucide-react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   searchAll,
   executeSearchResult,
-  copyClipboardItem,
 } from "../services/api";
 import type { SearchResult, SearchScope } from "../types";
 
 interface Props {
   defaultScope?: SearchScope;
-  onClose?: () => void;
 }
 
 const typeIcons: Record<string, typeof ClipboardList> = {
@@ -47,9 +43,16 @@ function formatTime(iso: string | null): string {
   return `${days}天前`;
 }
 
+async function minimizeWindow() {
+  try {
+    await getCurrentWindow().minimize();
+  } catch {
+    // Tauri API not available (dev browser)
+  }
+}
+
 export default function SearchOverlay({
   defaultScope = "all",
-  onClose,
 }: Props) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -95,12 +98,12 @@ export default function SearchOverlay({
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        onClose?.();
+        minimizeWindow();
       }
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [onClose]);
+  }, []);
 
   const handleKeyDown = async (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
@@ -120,19 +123,23 @@ export default function SearchOverlay({
     if (!item) return;
     try {
       await executeSearchResult(item.id, item.result_type, false);
-      onClose?.();
     } catch (e: any) {
       setError(typeof e === "string" ? e : e?.message || "执行失败");
     }
   };
 
-  // Group results by type
+  // Group results by type, clipboard always last
+  const typeOrder = ["app_shortcut", "quick_link", "clipboard"];
   const grouped = results.reduce<Record<string, SearchResult[]>>((acc, r) => {
     const key = r.result_type;
     if (!acc[key]) acc[key] = [];
     acc[key].push(r);
     return acc;
   }, {});
+
+  const sortedGroupEntries = Object.entries(grouped).sort(
+    (a, b) => typeOrder.indexOf(a[0]) - typeOrder.indexOf(b[0]),
+  );
 
   // Compute flat index for selected item
   let flatIndex = -1;
@@ -150,11 +157,9 @@ export default function SearchOverlay({
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
         />
-        {onClose && (
-          <span className="text-xs text-muted bg-surface px-2 py-1 rounded">
-            esc 关闭
-          </span>
-        )}
+        <span className="text-xs text-muted bg-surface px-2 py-1 rounded">
+          esc 最小化
+        </span>
       </div>
 
       {/* Loading / Error */}
@@ -171,7 +176,7 @@ export default function SearchOverlay({
       {/* Results */}
       {results.length > 0 && (
         <div className="flex-1 overflow-y-auto px-3 py-2 space-y-2">
-          {Object.entries(grouped).map(([type, items]) => (
+          {sortedGroupEntries.map(([type, items]) => (
             <div key={type}>
               <div className="flex items-center gap-2 px-2 py-2 text-xs text-muted font-medium">
                 {typeLabels[type] || type}
@@ -198,7 +203,6 @@ export default function SearchOverlay({
                           item.result_type,
                           false,
                         );
-                        onClose?.();
                       } catch {}
                     }}
                     onMouseEnter={() => setSelectedIndex(idx)}
@@ -245,7 +249,7 @@ export default function SearchOverlay({
       <div className="flex items-center gap-4 px-5 py-2.5 border-t border-border text-xs text-muted">
         <span>↑↓ 选择</span>
         <span>⏎ 执行</span>
-        {onClose && <span>esc 关闭</span>}
+        <span>esc 最小化</span>
       </div>
     </div>
   );

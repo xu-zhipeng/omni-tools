@@ -1,3 +1,4 @@
+use std::sync::mpsc;
 use std::sync::Mutex;
 
 use rusqlite::Connection;
@@ -21,6 +22,7 @@ pub struct AppState {
     pub clipboard_service: ClipboardService,
     pub quick_link_service: QuickLinkService,
     pub app_shortcut_service: AppShortcutService,
+    pub hotkey_reload_tx: Mutex<Option<mpsc::Sender<()>>>,
 }
 
 impl AppState {
@@ -55,6 +57,7 @@ impl AppState {
             clipboard_service,
             quick_link_service,
             app_shortcut_service,
+            hotkey_reload_tx: Mutex::new(None),
         })
     }
 
@@ -88,6 +91,11 @@ impl AppState {
 
         self.clipboard_service
             .run_cleanup(&connection, &saved.clipboard)?;
+
+        // 通知快捷键监听线程重新注册
+        if let Some(tx) = self.hotkey_reload_tx.lock().unwrap().as_ref() {
+            let _ = tx.send(());
+        }
 
         Ok(saved)
     }
@@ -127,6 +135,11 @@ impl AppState {
             .lock()
             .map_err(|_| omni_core::AppError::platform("快捷键服务状态异常"))?
             .refresh_hotkeys(&reset.hotkeys, &[])?;
+
+        // 通知快捷键监听线程重新注册
+        if let Some(tx) = self.hotkey_reload_tx.lock().unwrap().as_ref() {
+            let _ = tx.send(());
+        }
 
         Ok(reset)
     }

@@ -1,10 +1,12 @@
-import { ClipboardList, Globe, Terminal, Settings, Search } from 'lucide-react';
+import { ClipboardList, Globe, Terminal, Settings, Search, PanelLeftClose, PanelLeft } from 'lucide-react';
 
 export type TabId = 'search' | 'clipboard' | 'quicklinks' | 'appshortcuts' | 'settings';
 
 interface Props {
   activeTab: TabId;
   onTabChange: (tab: TabId) => void;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
 }
 
 const tabs: { id: TabId; label: string; icon: typeof Search }[] = [
@@ -15,17 +17,23 @@ const tabs: { id: TabId; label: string; icon: typeof Search }[] = [
   { id: 'settings', label: '设置', icon: Settings },
 ];
 
-export default function Sidebar({ activeTab, onTabChange }: Props) {
+export default function Sidebar({ activeTab, onTabChange, collapsed = false, onToggleCollapse }: Props) {
   return (
-    <div className="w-56 bg-surface border-r border-border flex flex-col h-full">
+    <div className={`bg-surface border-r border-border flex flex-col h-full transition-all duration-200 ${collapsed ? 'w-14' : 'w-56'}`}>
       {/* Header */}
-      <div className="px-5 py-4 border-b border-border">
-        <h1 className="text-sm font-bold text-foreground">Omni Tools</h1>
-        <p className="text-xs text-muted mt-0.5">效率工具集</p>
+      <div className="px-3 py-4 border-b border-border flex items-center justify-center">
+        {collapsed ? (
+          <h1 className="text-sm font-bold text-foreground">OT</h1>
+        ) : (
+          <div className="flex-1 px-2">
+            <h1 className="text-sm font-bold text-foreground">Omni Tools</h1>
+            <p className="text-xs text-muted mt-0.5">效率工具集</p>
+          </div>
+        )}
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 px-3 py-3 space-y-1">
+      <nav className="flex-1 px-2 py-3 space-y-1">
         {tabs.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
@@ -34,17 +42,25 @@ export default function Sidebar({ activeTab, onTabChange }: Props) {
               activeTab === id
                 ? 'bg-primary text-white font-medium'
                 : 'text-foreground hover:bg-card-hover'
-            }`}
+            } ${collapsed ? 'justify-center px-0' : ''}`}
+            title={collapsed ? label : undefined}
           >
-            <Icon className="w-4 h-4" />
-            {label}
+            <Icon className="w-4 h-4 shrink-0" />
+            {!collapsed && label}
           </button>
         ))}
       </nav>
 
       {/* Footer */}
-      <div className="px-5 py-3 border-t border-border text-xs text-muted">
-        v0.1.0
+      <div className="px-3 py-3 border-t border-border flex items-center justify-center">
+        {!collapsed && <span className="text-xs text-muted">v0.1.0</span>}
+        <button
+          onClick={onToggleCollapse}
+          className="p-1.5 rounded-lg text-muted hover:text-foreground hover:bg-card-hover transition-colors"
+          title={collapsed ? '展开侧栏' : '折叠侧栏'}
+        >
+          {collapsed ? <PanelLeft className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+        </button>
       </div>
     </div>
   );

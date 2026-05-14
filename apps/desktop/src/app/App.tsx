@@ -9,17 +9,13 @@ import SettingsPage from '../pages/SettingsPage';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('search');
-  const [showOverlay, setShowOverlay] = useState(false);
-
-  const handleCloseOverlay = useCallback(() => {
-    setShowOverlay(false);
-  }, []);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   // Listen for hotkey-triggered events from backend
   useEffect(() => {
     const unlisten = listen<string>('hotkey-triggered', (event) => {
       if (event.payload === 'open_search') {
-        setShowOverlay(true);
+        setActiveTab('search');
       }
     });
     return () => {
@@ -38,29 +34,21 @@ export function App() {
       case 'settings':
         return <SettingsPage />;
       case 'search':
-        return <SearchOverlay />;  // Embedded mode — no onClose, no ESC
+        return <SearchOverlay />;
     }
   };
 
   return (
     <div className="h-full flex bg-background text-foreground">
-      <Sidebar activeTab={activeTab} onTabChange={setActiveTab} />
+      <Sidebar
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+      />
       <div className="flex-1 flex flex-col min-w-0">
         {renderPage()}
       </div>
-
-      {/* Hotkey-triggered overlay (appears on top of current page) */}
-      {showOverlay && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center pt-[15vh]">
-          <div
-            className="absolute inset-0 bg-black/40"
-            onClick={handleCloseOverlay}
-          />
-          <div className="relative w-full max-w-xl mx-4 bg-background border border-border rounded-xl shadow-2xl overflow-hidden">
-            <SearchOverlay onClose={handleCloseOverlay} />
-          </div>
-        </div>
-      )}
     </div>
   );
 }
