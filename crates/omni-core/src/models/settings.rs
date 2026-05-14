@@ -4,6 +4,17 @@ use super::search::SearchScope;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum CloseBehavior {
+    /// 每次关闭窗口都询问
+    Ask,
+    /// 关闭窗口时直接退出应用
+    Exit,
+    /// 关闭窗口时隐藏到托盘
+    HideToTray,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ThemeMode {
     System,
     Light,
@@ -163,6 +174,7 @@ impl Default for SearchSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
+    pub close_behavior: CloseBehavior,
     pub theme: ThemeMode,
     pub language: AppLanguage,
     pub launch_at_login: bool,
@@ -176,6 +188,7 @@ pub struct AppSettings {
 impl AppSettings {
     pub fn for_platform(platform: TargetPlatform) -> Self {
         Self {
+            close_behavior: CloseBehavior::Ask,
             theme: ThemeMode::System,
             language: AppLanguage::ZhCn,
             launch_at_login: false,

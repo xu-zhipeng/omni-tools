@@ -8,7 +8,7 @@ use state::AppState;
 use tauri::{Emitter, Manager, State};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+use omni_core::CloseBehavior;
 use tracing::info;
 
 fn init_logging() {
@@ -43,6 +43,11 @@ fn reset_settings(state: State<'_, AppState>) -> Result<omni_core::AppSettings, 
     state.reset_settings().map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+fn exit_app(handle: tauri::AppHandle) {
+    handle.exit(0);
+}
+
 fn main() {
     init_logging();
     info!(
@@ -64,22 +69,21 @@ fn main() {
         .manage(app_state)
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let handle = window.app_handle().clone();
-                let win = window.clone();
-                handle.dialog()
-                    .message("关闭窗口时：")
-                    .buttons(MessageDialogButtons::OkCancelCustom(
-                        "退出应用".into(),
-                        "隐藏到托盘".into(),
-                    ))
-                    .show(move |confirmed| {
-                        if confirmed {
-                            handle.exit(0);
-                        } else {
-                            let _ = win.hide();
-                        }
-                    });
+                let state = window.state::<AppState>();
+                match state.load_settings() {
+                    Ok(settings) if settings.close_behavior == CloseBehavior::Exit => {
+                        window.app_handle().exit(0);
+                    }
+                    Ok(settings) if settings.close_behavior == CloseBehavior::HideToTray => {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                    _ => {
+                        api.prevent_close();
+                        let handle = window.app_handle().clone();
+                        let _ = handle.emit("show-close-dialog", ());
+                    }
+                }
             }
         })
         .setup(|app| {
@@ -140,6 +144,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             hello,
+            exit_app,
             get_settings,
             update_settings,
             reset_settings,

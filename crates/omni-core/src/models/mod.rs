@@ -9,6 +9,6 @@ pub use clipboard::{ClipboardContentType, ClipboardItem};
 pub use quick_link::{CreateQuickLinkInput, QuickLink, UpdateQuickLinkInput};
 pub use search::{SearchAction, SearchQuery, SearchResult, SearchResultType, SearchScope};
 pub use settings::{
-    AppLanguage, AppSettings, AppShortcutSettings, ClipboardSettings, EmptySearchMode,
-    HotkeySettings, QuickLinkSettings, SearchSettings, TargetPlatform, ThemeMode,
+    AppLanguage, AppSettings, AppShortcutSettings, ClipboardSettings, CloseBehavior,
+    EmptySearchMode, HotkeySettings, QuickLinkSettings, SearchSettings, TargetPlatform, ThemeMode,
 };

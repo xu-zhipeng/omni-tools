@@ -13,6 +13,8 @@ export type AppLanguage = 'zh-cn' | 'en-us';
 
 export type EmptySearchMode = 'recent' | 'frequent' | 'config_order';
 
+export type CloseBehavior = 'ask' | 'exit' | 'hide_to_tray';
+
 // --- Domain Models ---
 export interface ClipboardItem {
   id: string;
@@ -163,6 +165,7 @@ export interface SearchSettings {
 }
 
 export interface AppSettings {
+  close_behavior: CloseBehavior;
   theme: ThemeMode;
   language: AppLanguage;
   launch_at_login: boolean;

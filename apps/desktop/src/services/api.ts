@@ -190,3 +190,7 @@ export async function updateSettings(
 export async function resetSettings(): Promise<AppSettings> {
   return invoke('reset_settings');
 }
+
+export async function exitApp(): Promise<void> {
+  return invoke('exit_app');
+}
