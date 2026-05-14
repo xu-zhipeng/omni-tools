@@ -12,6 +12,7 @@ import { launchAppShortcut } from '../services/api';
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('search');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [searchKey, setSearchKey] = useState(0);
 
   // Listen for hotkey-triggered events from backend
   useEffect(() => {
@@ -19,6 +20,7 @@ export function App() {
       const action = event.payload;
       if (action === 'open_search') {
         setActiveTab('search');
+        setSearchKey((k) => k + 1);
       } else if (action.startsWith('launch_app:')) {
         const appId = action.slice('launch_app:'.length);
         launchAppShortcut(appId).catch((e) =>
@@ -42,7 +44,7 @@ export function App() {
       case 'settings':
         return <SettingsPage />;
       case 'search':
-        return <SearchOverlay />;
+        return <SearchOverlay key={searchKey} />;
     }
   };
 
