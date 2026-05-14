@@ -72,6 +72,7 @@ fn main() {
                 let state = window.state::<AppState>();
                 match state.load_settings() {
                     Ok(settings) if settings.close_behavior == CloseBehavior::Exit => {
+                        api.prevent_close();
                         window.app_handle().exit(0);
                     }
                     Ok(settings) if settings.close_behavior == CloseBehavior::HideToTray => {
