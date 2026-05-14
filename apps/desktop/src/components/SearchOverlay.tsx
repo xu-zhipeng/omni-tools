@@ -9,6 +9,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   searchAll,
   executeSearchResult,
+  getSettings,
 } from "../services/api";
 import type { SearchResult, SearchScope } from "../types";
 
@@ -96,8 +97,17 @@ export default function SearchOverlay({
   }, []);
 
   useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
+    const handleKey = async (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        try {
+          const settings = await getSettings();
+          if (settings.close_behavior === "hide_to_tray") {
+            await getCurrentWindow().hide();
+            return;
+          }
+        } catch {
+          // 设置加载失败，回退到最小化
+        }
         minimizeWindow();
       }
     };
