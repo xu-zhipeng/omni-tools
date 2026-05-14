@@ -37,6 +37,10 @@ impl ClipboardService {
         debug!(paused, "clipboard recording state changed");
     }
 
+    pub fn current_change_token(&self) -> AppResult<Option<String>> {
+        self.adapter.current_change_token()
+    }
+
     pub fn is_paused(&self) -> bool {
         self.paused.load(Ordering::Acquire)
     }

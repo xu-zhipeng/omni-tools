@@ -111,10 +111,20 @@ fn clipboard_monitor_loop(handle: tauri::AppHandle) {
     let poll_interval = std::time::Duration::from_millis(500);
     info!("clipboard monitor started");
 
+    let mut last_token: Option<String> = None;
+
     loop {
         std::thread::sleep(poll_interval);
 
         let state = handle.state::<AppState>();
+
+        // 跳过内容未变化的轮询，防止 use_count 虚增
+        match state.clipboard_service.current_change_token() {
+            Ok(Some(ref token)) if Some(token) == last_token.as_ref() => continue,
+            Ok(token) => last_token = token,
+            Err(_) => continue,
+        }
+
         let connection = match state.connection.lock() {
             Ok(guard) => guard,
             Err(_) => {

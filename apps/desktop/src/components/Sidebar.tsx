@@ -21,14 +21,29 @@ export default function Sidebar({ activeTab, onTabChange, collapsed = false, onT
   return (
     <div className={`bg-surface border-r border-border flex flex-col h-full transition-all duration-200 ${collapsed ? 'w-14' : 'w-56'}`}>
       {/* Header */}
-      <div className="px-3 py-4 border-b border-border flex items-center justify-center">
+      <div className="px-3 py-4 border-b border-border flex items-center gap-2">
         {collapsed ? (
-          <h1 className="text-sm font-bold text-foreground">OT</h1>
+          <button
+            onClick={onToggleCollapse}
+            className="p-1.5 rounded-lg text-muted hover:text-foreground hover:bg-card-hover transition-colors shrink-0 mx-auto"
+            title="展开侧栏"
+          >
+            <PanelLeft className="w-4 h-4" />
+          </button>
         ) : (
-          <div className="flex-1 px-2">
-            <h1 className="text-sm font-bold text-foreground">Omni Tools</h1>
-            <p className="text-xs text-muted mt-0.5">效率工具集</p>
-          </div>
+          <>
+            <div className="flex-1 px-2">
+              <h1 className="text-sm font-bold text-foreground">Omni Tools</h1>
+              <p className="text-xs text-muted mt-0.5">效率工具集</p>
+            </div>
+            <button
+              onClick={onToggleCollapse}
+              className="p-1.5 rounded-lg text-muted hover:text-foreground hover:bg-card-hover transition-colors shrink-0"
+              title="折叠侧栏"
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </button>
+          </>
         )}
       </div>
 
@@ -52,15 +67,8 @@ export default function Sidebar({ activeTab, onTabChange, collapsed = false, onT
       </nav>
 
       {/* Footer */}
-      <div className="px-3 py-3 border-t border-border flex items-center justify-center">
-        {!collapsed && <span className="text-xs text-muted">v0.1.0</span>}
-        <button
-          onClick={onToggleCollapse}
-          className="p-1.5 rounded-lg text-muted hover:text-foreground hover:bg-card-hover transition-colors"
-          title={collapsed ? '展开侧栏' : '折叠侧栏'}
-        >
-          {collapsed ? <PanelLeft className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
-        </button>
+      <div className="px-3 py-3 border-t border-border text-xs text-muted text-center">
+        {!collapsed && <span>v0.1.0</span>}
       </div>
     </div>
   );
