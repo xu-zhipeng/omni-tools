@@ -1,0 +1,174 @@
+// --- Enums ---
+export type ClipboardContentType = 'text' | 'url' | 'code';
+
+export type SearchResultType = 'clipboard' | 'quick_link' | 'app_shortcut';
+
+export type SearchAction = 'copy_clipboard' | 'open_url' | 'launch_app';
+
+export type SearchScope = 'all' | 'clipboard' | 'quick_link' | 'app_shortcut';
+
+export type ThemeMode = 'system' | 'light' | 'dark';
+
+export type AppLanguage = 'zh-cn' | 'en-us';
+
+export type EmptySearchMode = 'recent' | 'frequent' | 'config_order';
+
+// --- Domain Models ---
+export interface ClipboardItem {
+  id: string;
+  content_type: ClipboardContentType;
+  content: string;
+  content_hash: string;
+  preview: string;
+  source_app: string | null;
+  is_favorite: boolean;
+  created_at: string;
+  updated_at: string;
+  last_used_at: string | null;
+  use_count: number;
+}
+
+export interface QuickLink {
+  id: string;
+  name: string;
+  url: string;
+  icon_path: string | null;
+  aliases: string[];
+  group: string | null;
+  description: string | null;
+  enabled: boolean;
+  sort_weight: number;
+  open_count: number;
+  last_opened_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateQuickLinkInput {
+  name: string;
+  url: string;
+  icon_path?: string | null;
+  aliases: string[];
+  group?: string | null;
+  description?: string | null;
+  enabled: boolean;
+  sort_weight: number;
+}
+
+export interface UpdateQuickLinkInput {
+  name?: string | null;
+  url?: string | null;
+  icon_path?: string | null;
+  aliases?: string[] | null;
+  group?: string | null;
+  description?: string | null;
+  enabled?: boolean | null;
+  sort_weight?: number | null;
+}
+
+export interface AppShortcut {
+  id: string;
+  name: string;
+  app_path: string | null;
+  app_identifier: string | null;
+  icon_path: string | null;
+  aliases: string[];
+  group: string | null;
+  description: string | null;
+  enabled: boolean;
+  hotkey: string | null;
+  sort_weight: number;
+  launch_count: number;
+  last_launched_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateAppShortcutInput {
+  name: string;
+  app_path?: string | null;
+  app_identifier?: string | null;
+  icon_path?: string | null;
+  aliases: string[];
+  group?: string | null;
+  description?: string | null;
+  enabled: boolean;
+  hotkey?: string | null;
+  sort_weight: number;
+}
+
+export interface UpdateAppShortcutInput {
+  name?: string | null;
+  app_path?: string | null;
+  app_identifier?: string | null;
+  icon_path?: string | null;
+  aliases?: string[] | null;
+  group?: string | null;
+  description?: string | null;
+  enabled?: boolean | null;
+  hotkey?: string | null;
+  sort_weight?: number | null;
+}
+
+export interface SearchResult {
+  id: string;
+  result_type: SearchResultType;
+  title: string;
+  subtitle: string;
+  icon_path: string | null;
+  score: number;
+  action: SearchAction;
+  source_order: number;
+}
+
+export interface AppMetadata {
+  name: string | null;
+  bundle_identifier: string | null;
+  icon_path: string | null;
+}
+
+// --- Settings ---
+export interface HotkeySettings {
+  open_search: string | null;
+  open_clipboard_history: string | null;
+  open_quick_link: string | null;
+  open_app_shortcut: string | null;
+}
+
+export interface ClipboardSettings {
+  enabled: boolean;
+  max_records: number;
+  retention_days: number;
+  max_text_length: number;
+  sensitive_keywords: string[];
+  ignored_apps: string[];
+  auto_paste: boolean;
+}
+
+export interface QuickLinkSettings {
+  auto_fetch_icon: boolean;
+}
+
+export interface AppShortcutSettings {
+  enabled: boolean;
+  auto_read_icon: boolean;
+  validate_path_on_save: boolean;
+}
+
+export interface SearchSettings {
+  default_scope: SearchScope;
+  remember_last_scope: boolean;
+  clear_query_on_close: boolean;
+  empty_search_mode: EmptySearchMode;
+}
+
+export interface AppSettings {
+  theme: ThemeMode;
+  language: AppLanguage;
+  launch_at_login: boolean;
+  hotkeys: HotkeySettings;
+  clipboard: ClipboardSettings;
+  quick_link: QuickLinkSettings;
+  app_shortcut: AppShortcutSettings;
+  search: SearchSettings;
+}
