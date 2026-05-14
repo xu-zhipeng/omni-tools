@@ -3,7 +3,6 @@ target/
 
 # Tauri (desktop app)
 apps/desktop/src-tauri/target/
-apps/desktop/src-tauri/icons/
 
 # IDE
 .idea/
@@ -17,7 +16,6 @@ apps/desktop/src-tauri/icons/
 .DS_Store?
 .AppleDouble
 .LSOverride
-Icon?
 ._*
 .Spotlight-V100
 .Trashes
