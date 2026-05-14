@@ -6,6 +6,7 @@ import ClipboardPage from '../pages/ClipboardPage';
 import QuickLinkPage from '../pages/QuickLinkPage';
 import AppShortcutPage from '../pages/AppShortcutPage';
 import SettingsPage from '../pages/SettingsPage';
+import { launchAppShortcut } from '../services/api';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('search');
@@ -14,8 +15,14 @@ export function App() {
   // Listen for hotkey-triggered events from backend
   useEffect(() => {
     const unlisten = listen<string>('hotkey-triggered', (event) => {
-      if (event.payload === 'open_search') {
+      const action = event.payload;
+      if (action === 'open_search') {
         setActiveTab('search');
+      } else if (action.startsWith('launch_app:')) {
+        const appId = action.slice('launch_app:'.length);
+        launchAppShortcut(appId).catch((e) =>
+          console.error('快捷键启动应用失败:', e)
+        );
       }
     });
     return () => {

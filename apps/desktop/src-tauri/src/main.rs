@@ -6,6 +6,9 @@ mod state;
 
 use state::AppState;
 use tauri::{Emitter, Manager, State};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tracing::info;
 
 fn init_logging() {
@@ -57,7 +60,28 @@ fn main() {
     *app_state.hotkey_reload_tx.lock().unwrap() = Some(reload_tx);
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(app_state)
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let handle = window.app_handle().clone();
+                let win = window.clone();
+                handle.dialog()
+                    .message("关闭窗口时：")
+                    .buttons(MessageDialogButtons::OkCancelCustom(
+                        "退出应用".into(),
+                        "隐藏到托盘".into(),
+                    ))
+                    .show(move |confirmed| {
+                        if confirmed {
+                            handle.exit(0);
+                        } else {
+                            let _ = win.hide();
+                        }
+                    });
+            }
+        })
         .setup(|app| {
             let handle = app.handle().clone();
 
@@ -73,6 +97,44 @@ fn main() {
                     tracing::error!(%e, "全局快捷键监听线程启动失败");
                 }
             });
+
+            // 设置系统托盘图标
+            let show = MenuItem::with_id(app, "show", "打开主窗口", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &quit])?;
+
+            let icon = app.default_window_icon().cloned()
+                .expect("default window icon must be set");
+
+            TrayIconBuilder::new()
+                .icon(icon)
+                .menu(&menu)
+                .on_menu_event(|app, event| {
+                    match event.id().as_ref() {
+                        "show" => {
+                            if let Some(window) = app.get_webview_window("main") {
+                                let _ = window.show();
+                                let _ = window.unminimize();
+                                let _ = window.set_focus();
+                            }
+                        }
+                        "quit" => {
+                            app.exit(0);
+                        }
+                        _ => {}
+                    }
+                })
+                .on_tray_icon_event(|tray, event| {
+                    // 左键单击显示窗口，右键留给菜单
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        if let Some(window) = tray.app_handle().get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.unminimize();
+                            let _ = window.set_focus();
+                        }
+                    }
+                })
+                .build(app)?;
 
             Ok(())
         })
@@ -209,6 +271,7 @@ fn hotkey_listener_loop(
                 Ok(event) => {
                     // 将应用窗口提到前台
                     if let Some(window) = handle.get_webview_window("main") {
+                        let _ = window.show();
                         let _ = window.unminimize();
                         let win = window.clone();
                         std::thread::spawn(move || {

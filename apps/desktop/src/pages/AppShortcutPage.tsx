@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Search, Terminal, Plus, Pencil, Trash2, Play, X, Check } from 'lucide-react';
+import { Search, Terminal, Plus, Pencil, Trash2, Play, Check, FolderOpen } from 'lucide-react';
 import { listAppShortcuts, createAppShortcut, updateAppShortcut, deleteAppShortcut, launchAppShortcut, readAppMetadata } from '../services/api';
+import { open } from '@tauri-apps/plugin-dialog';
 import KeybindingRecorder from '../components/KeybindingRecorder';
 import type { AppShortcut, CreateAppShortcutInput, UpdateAppShortcutInput } from '../types';
 
@@ -123,12 +124,40 @@ export default function AppShortcutPage() {
     } catch {}
   };
 
-  const handleReadMetadata = async () => {
-    if (!form.app_path.trim() && !form.app_identifier.trim()) return;
+  const handleBrowse = async () => {
     try {
-      const meta = await readAppMetadata(form.app_path.trim() || undefined, form.app_identifier.trim() || undefined);
-      if (meta.name) setForm(prev => ({ ...prev, name: prev.name || meta.name! }));
-    } catch {}
+      setError(null);
+      const selected = await open({
+        multiple: false,
+        title: '选择应用',
+        filters: [{
+          name: '应用',
+          extensions: ['exe', 'lnk', 'app', 'desktop'],
+        }],
+      });
+      if (selected) {
+        setForm(prev => ({ ...prev, app_path: selected }));
+        // 浏览后自动读取元数据，名称不为空时不覆盖
+        fillNameFromPath(selected);
+      }
+    } catch (e: any) {
+      setError(typeof e === 'string' ? e : e?.message || '选择文件失败');
+    }
+  };
+
+  const fillNameFromPath = async (path: string) => {
+    if (!path.trim()) return;
+    const meta = await readAppMetadata(path, undefined).catch(() => null);
+    const name = meta?.name;
+    if (name) {
+      setForm(prev => prev.name ? prev : { ...prev, name });
+    }
+  };
+
+  const handlePathBlur = () => {
+    if (!form.name.trim()) {
+      fillNameFromPath(form.app_path.trim());
+    }
   };
 
   const groups = Array.from(new Set(items.map(i => i.group).filter(Boolean) as string[]));
@@ -220,7 +249,7 @@ export default function AppShortcutPage() {
 
       {/* Modal */}
       {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={resetForm}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="bg-background border border-border rounded-xl shadow-xl w-full max-w-lg mx-4 p-6" onClick={e => e.stopPropagation()}>
             <h2 className="text-base font-medium mb-4">{editingId ? '编辑快捷启动' : '添加快捷启动'}</h2>
             <div className="space-y-3">
@@ -235,9 +264,9 @@ export default function AppShortcutPage() {
               <div className="flex gap-3">
                 <Field label="应用路径" className="flex-1">
                   <div className="flex gap-1">
-                    <input className="flex-1 px-3 py-2 bg-card border border-border rounded-lg text-sm outline-none focus:border-primary" value={form.app_path} onChange={e => setForm({...form, app_path: e.target.value})} placeholder="C:/Program Files/..." />
-                    <button onClick={handleReadMetadata} className="px-2 py-1 text-xs bg-card-hover rounded-lg hover:bg-primary-soft text-muted hover:text-primary transition-colors" title="读取元数据">
-                      读取
+                    <input className="flex-1 px-3 py-2 bg-card border border-border rounded-lg text-sm outline-none focus:border-primary" value={form.app_path} onChange={e => setForm({...form, app_path: e.target.value})} onBlur={handlePathBlur} placeholder="C:/Program Files/..." />
+                    <button onClick={handleBrowse} className="flex items-center gap-1 px-2 py-1 text-xs bg-card-hover rounded-lg hover:bg-primary-soft text-muted hover:text-primary transition-colors" title="浏览选择应用">
+                      <FolderOpen className="w-3 h-3" />浏览
                     </button>
                   </div>
                 </Field>

@@ -240,7 +240,21 @@ impl AppShortcutService {
         app_path: Option<&str>,
         app_identifier: Option<&str>,
     ) -> AppResult<AppMetadata> {
-        validate_app_target(app_path, app_identifier)?;
+        let has_path = app_path
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .is_some();
+        let has_id = app_identifier
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .is_some();
+
+        if !has_path && !has_id {
+            return Err(AppError::validation(
+                "app_target",
+                "应用路径和平台标识不能同时为空",
+            ));
+        }
 
         match self
             .metadata_reader

@@ -42,13 +42,15 @@ pub fn create_app_shortcut(
     state: State<'_, AppState>,
     input: CreateAppShortcutInput,
 ) -> Result<AppShortcut, String> {
-    let connection = lock_connection(&state)?;
-    let item = state
-        .app_shortcut_service
-        .create(&connection, input)
-        .map_err(|e| e.to_string())?;
+    let item = {
+        let connection = lock_connection(&state)?;
+        state
+            .app_shortcut_service
+            .create(&connection, input)
+            .map_err(|e| e.to_string())?
+    };
 
-    // Refresh hotkeys to include new app hotkey binding
+    // connection dropped above; now safe to re-lock for hotkey refresh
     state.refresh_app_hotkeys().map_err(|e| e.to_string())?;
 
     Ok(item)
@@ -60,13 +62,15 @@ pub fn update_app_shortcut(
     id: String,
     input: UpdateAppShortcutInput,
 ) -> Result<AppShortcut, String> {
-    let connection = lock_connection(&state)?;
-    let item = state
-        .app_shortcut_service
-        .update(&connection, &id, input)
-        .map_err(|e| e.to_string())?;
+    let item = {
+        let connection = lock_connection(&state)?;
+        state
+            .app_shortcut_service
+            .update(&connection, &id, input)
+            .map_err(|e| e.to_string())?
+    };
 
-    // Refresh hotkeys to reflect changes
+    // connection dropped above; now safe to re-lock for hotkey refresh
     state.refresh_app_hotkeys().map_err(|e| e.to_string())?;
 
     Ok(item)
@@ -77,13 +81,15 @@ pub fn delete_app_shortcut(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
-    let connection = lock_connection(&state)?;
-    state
-        .app_shortcut_service
-        .delete(&connection, &id)
-        .map_err(|e| e.to_string())?;
+    {
+        let connection = lock_connection(&state)?;
+        state
+            .app_shortcut_service
+            .delete(&connection, &id)
+            .map_err(|e| e.to_string())?;
+    }
 
-    // Refresh hotkeys to remove the deleted app's hotkey
+    // connection dropped above; now safe to re-lock for hotkey refresh
     state.refresh_app_hotkeys().map_err(|e| e.to_string())?;
 
     Ok(())

@@ -32,8 +32,17 @@ impl AppState {
         let settings_service = SettingsService::new();
         let settings = settings_service.load_or_initialize(&connection, platform)?;
 
+        let app_shortcut_service = AppShortcutService::new(
+            Box::new(DefaultAppLauncher::default()),
+            Box::new(DefaultAppMetadataReader::default()),
+        );
+
+        let app_bindings = app_shortcut_service
+            .collect_hotkey_bindings(&connection)
+            .unwrap_or_default();
+
         let mut hotkey_service = HotkeyService::new(DefaultHotkeyAdapter::default());
-        hotkey_service.refresh_hotkeys(&settings.hotkeys, &[])?;
+        hotkey_service.refresh_hotkeys(&settings.hotkeys, &app_bindings)?;
 
         let clipboard_service = ClipboardService::new(
             Box::new(DefaultClipboardAdapter::default()),
@@ -42,11 +51,6 @@ impl AppState {
 
         let quick_link_service =
             QuickLinkService::new(Box::new(DefaultUrlOpener::default()));
-
-        let app_shortcut_service = AppShortcutService::new(
-            Box::new(DefaultAppLauncher::default()),
-            Box::new(DefaultAppMetadataReader::default()),
-        );
 
         Ok(Self {
             app_name: omni_core::APP_NAME,
@@ -131,10 +135,14 @@ impl AppState {
             .settings_service
             .reset_to_default(&connection, self.platform)?;
 
+        let app_bindings = self
+            .app_shortcut_service
+            .collect_hotkey_bindings(&connection)?;
+
         self.hotkey_service
             .lock()
             .map_err(|_| omni_core::AppError::platform("快捷键服务状态异常"))?
-            .refresh_hotkeys(&reset.hotkeys, &[])?;
+            .refresh_hotkeys(&reset.hotkeys, &app_bindings)?;
 
         // 通知快捷键监听线程重新注册
         if let Some(tx) = self.hotkey_reload_tx.lock().unwrap().as_ref() {
