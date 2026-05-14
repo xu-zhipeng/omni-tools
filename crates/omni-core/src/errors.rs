@@ -70,4 +70,11 @@ impl AppError {
             message: message.into(),
         }
     }
+
+    pub fn not_found(entity: &'static str, id: impl Into<String>) -> Self {
+        Self::NotFound {
+            entity,
+            id: id.into(),
+        }
+    }
 }

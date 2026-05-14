@@ -147,6 +147,74 @@ impl<'a> ClipboardRepository<'a> {
             )
             .map_err(map_rusqlite_error)
     }
+
+    pub fn search(
+        &self,
+        query: Option<&str>,
+        content_type: Option<ClipboardContentType>,
+        favorite_only: bool,
+        since: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> AppResult<Vec<ClipboardItem>> {
+        let mut sql = String::from(
+            "SELECT id, content_type, content, content_hash, preview, source_app, is_favorite, created_at, updated_at, last_used_at, use_count FROM clipboard_items WHERE 1=1",
+        );
+        let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+
+        if let Some(q) = query {
+            let trimmed = q.trim();
+            if !trimmed.is_empty() {
+                param_values.push(Box::new(format!("%{trimmed}%")));
+                let idx = param_values.len();
+                sql.push_str(&format!(" AND (content LIKE ?{idx} OR preview LIKE ?{idx})"));
+            }
+        }
+
+        if let Some(ct) = content_type {
+            param_values.push(Box::new(clipboard_content_type_to_db(ct).to_string()));
+            let idx = param_values.len();
+            sql.push_str(&format!(" AND content_type = ?{idx}"));
+        }
+
+        if favorite_only {
+            sql.push_str(" AND is_favorite = 1");
+        }
+
+        if let Some(since_str) = since {
+            param_values.push(Box::new(since_str.to_string()));
+            let idx = param_values.len();
+            sql.push_str(&format!(" AND updated_at >= ?{idx}"));
+        }
+
+        sql.push_str(" ORDER BY updated_at DESC");
+
+        // Add limit/offset
+        param_values.push(Box::new(limit as i64));
+        let limit_idx = param_values.len();
+        sql.push_str(&format!(" LIMIT ?{limit_idx}"));
+
+        param_values.push(Box::new(offset as i64));
+        let offset_idx = param_values.len();
+        sql.push_str(&format!(" OFFSET ?{offset_idx}"));
+
+        let params: Vec<&dyn rusqlite::types::ToSql> = param_values.iter().map(|p| p.as_ref()).collect();
+
+        let mut statement = self.connection.prepare(&sql).map_err(map_rusqlite_error)?;
+
+        let rows = statement
+            .query_map(params.as_slice(), map_clipboard_item)
+            .map_err(map_rusqlite_error)?;
+
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(map_rusqlite_error)
+    }
+
+    pub fn count_items(&self) -> AppResult<i64> {
+        self.connection
+            .query_row("SELECT COUNT(*) FROM clipboard_items", [], |row| row.get(0))
+            .map_err(map_rusqlite_error)
+    }
 }
 
 fn map_clipboard_item(row: &Row<'_>) -> rusqlite::Result<ClipboardItem> {

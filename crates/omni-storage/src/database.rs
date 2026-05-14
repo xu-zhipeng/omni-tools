@@ -25,6 +25,22 @@ pub fn open_database() -> AppResult<Connection> {
     Ok(connection)
 }
 
+pub fn data_dir() -> AppResult<PathBuf> {
+    let project_dirs = ProjectDirs::from("com", "omni", "Omni Tools")
+        .ok_or_else(|| AppError::platform("无法解析应用数据目录"))?;
+    let dir = project_dirs.data_local_dir().to_path_buf();
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| AppError::platform(format!("创建数据目录失败：{error}")))?;
+    Ok(dir)
+}
+
+pub fn icon_cache_dir() -> AppResult<PathBuf> {
+    let dir = data_dir()?.join("icons");
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| AppError::platform(format!("创建图标缓存目录失败：{error}")))?;
+    Ok(dir)
+}
+
 pub fn open_in_memory_database() -> AppResult<Connection> {
     let connection = Connection::open_in_memory().map_err(map_rusqlite_error)?;
     configure_connection(&connection)?;

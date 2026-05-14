@@ -1,11 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod commands;
 mod services;
 mod state;
 
-use omni_core::AppSettings;
 use state::AppState;
-use tauri::State;
+use tauri::{Manager, State};
 use tracing::info;
 
 fn init_logging() {
@@ -21,22 +21,22 @@ fn hello(state: State<'_, AppState>) -> String {
 }
 
 #[tauri::command]
-fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
+fn get_settings(state: State<'_, AppState>) -> Result<omni_core::AppSettings, String> {
     state.load_settings().map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 fn update_settings(
     state: State<'_, AppState>,
-    settings: AppSettings,
-) -> Result<AppSettings, String> {
+    settings: omni_core::AppSettings,
+) -> Result<omni_core::AppSettings, String> {
     state
         .save_settings(&settings)
         .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn reset_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
+fn reset_settings(state: State<'_, AppState>) -> Result<omni_core::AppSettings, String> {
     state.reset_settings().map_err(|error| error.to_string())
 }
 
@@ -54,12 +54,64 @@ fn main() {
 
     tauri::Builder::default()
         .manage(app_state)
+        .setup(|app| {
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                clipboard_monitor_loop(handle);
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             hello,
             get_settings,
             update_settings,
-            reset_settings
+            reset_settings,
+            commands::list_clipboard_items,
+            commands::copy_clipboard_item,
+            commands::delete_clipboard_item,
+            commands::toggle_clipboard_favorite,
+            commands::clear_clipboard_history,
+            commands::set_clipboard_paused,
+            commands::list_quick_links,
+            commands::create_quick_link,
+            commands::update_quick_link,
+            commands::delete_quick_link,
+            commands::open_quick_link,
+            commands::fetch_quick_link_icon,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run tauri application");
+}
+
+fn clipboard_monitor_loop(handle: tauri::AppHandle) {
+    let poll_interval = std::time::Duration::from_millis(500);
+    info!("clipboard monitor started");
+
+    loop {
+        std::thread::sleep(poll_interval);
+
+        let state = handle.state::<AppState>();
+        let connection = match state.connection.lock() {
+            Ok(guard) => guard,
+            Err(_) => {
+                tracing::warn!("clipboard monitor: database lock poisoned");
+                continue;
+            }
+        };
+
+        let settings = match state
+            .settings_service
+            .load_or_initialize(&connection, state.platform)
+        {
+            Ok(s) => s.clipboard,
+            Err(error) => {
+                tracing::warn!(%error, "clipboard monitor: failed to load settings");
+                continue;
+            }
+        };
+
+        if let Err(error) = state.clipboard_service.record_if_new(&connection, &settings) {
+            tracing::warn!(%error, "clipboard monitor: failed to record clipboard content");
+        }
+    }
 }

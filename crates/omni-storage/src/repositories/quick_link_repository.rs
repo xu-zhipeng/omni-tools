@@ -93,6 +93,86 @@ impl<'a> QuickLinkRepository<'a> {
 
         Ok(())
     }
+
+    pub fn list_all(&self) -> AppResult<Vec<QuickLink>> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT id, name, url, icon_path, aliases, group_name, description, enabled, sort_weight, open_count, last_opened_at, created_at, updated_at FROM quick_links ORDER BY sort_weight DESC, updated_at DESC",
+            )
+            .map_err(map_rusqlite_error)?;
+
+        let rows = statement
+            .query_map([], map_quick_link)
+            .map_err(map_rusqlite_error)?;
+
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite_error)
+    }
+
+    pub fn search(
+        &self,
+        query: Option<&str>,
+        group: Option<&str>,
+        enabled_only: bool,
+        limit: usize,
+        offset: usize,
+    ) -> AppResult<Vec<QuickLink>> {
+        let mut sql = String::from(
+            "SELECT id, name, url, icon_path, aliases, group_name, description, enabled, sort_weight, open_count, last_opened_at, created_at, updated_at FROM quick_links WHERE 1=1",
+        );
+        let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+
+        if enabled_only {
+            sql.push_str(" AND enabled = 1");
+        }
+
+        if let Some(g) = group {
+            let trimmed = g.trim();
+            if !trimmed.is_empty() {
+                param_values.push(Box::new(trimmed.to_string()));
+                let idx = param_values.len();
+                sql.push_str(&format!(" AND group_name = ?{idx}"));
+            }
+        }
+
+        if let Some(q) = query {
+            let trimmed = q.trim();
+            if !trimmed.is_empty() {
+                let pattern = format!("%{trimmed}%");
+                param_values.push(Box::new(pattern.clone()));
+                let idx1 = param_values.len();
+                param_values.push(Box::new(pattern.clone()));
+                let idx2 = param_values.len();
+                param_values.push(Box::new(pattern));
+                let idx3 = param_values.len();
+                sql.push_str(&format!(
+                    " AND (name LIKE ?{idx1} OR aliases LIKE ?{idx2} OR group_name LIKE ?{idx3} OR description LIKE ?{idx2} OR url LIKE ?{idx2})"
+                ));
+            }
+        }
+
+        sql.push_str(" ORDER BY sort_weight DESC, updated_at DESC");
+
+        param_values.push(Box::new(limit as i64));
+        let limit_idx = param_values.len();
+        sql.push_str(&format!(" LIMIT ?{limit_idx}"));
+
+        param_values.push(Box::new(offset as i64));
+        let offset_idx = param_values.len();
+        sql.push_str(&format!(" OFFSET ?{offset_idx}"));
+
+        let params: Vec<&dyn rusqlite::types::ToSql> =
+            param_values.iter().map(|p| p.as_ref()).collect();
+
+        let mut statement = self.connection.prepare(&sql).map_err(map_rusqlite_error)?;
+
+        let rows = statement
+            .query_map(params.as_slice(), map_quick_link)
+            .map_err(map_rusqlite_error)?;
+
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(map_rusqlite_error)
+    }
 }
 
 fn map_quick_link(row: &Row<'_>) -> rusqlite::Result<QuickLink> {

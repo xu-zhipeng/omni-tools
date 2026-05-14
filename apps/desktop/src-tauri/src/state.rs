@@ -2,9 +2,11 @@ use std::sync::Mutex;
 
 use rusqlite::Connection;
 
-use crate::services::{HotkeyService, SettingsService};
+use crate::services::{ClipboardService, HotkeyService, QuickLinkService, SettingsService};
 use omni_core::{AppResult, AppSettings, TargetPlatform};
-use omni_platform::DefaultHotkeyAdapter;
+use omni_platform::{
+    DefaultClipboardAdapter, DefaultHotkeyAdapter, DefaultPasteAdapter, DefaultUrlOpener,
+};
 use omni_storage::open_database;
 
 pub struct AppState {
@@ -13,6 +15,8 @@ pub struct AppState {
     pub connection: Mutex<Connection>,
     pub settings_service: SettingsService,
     pub hotkey_service: Mutex<HotkeyService<DefaultHotkeyAdapter>>,
+    pub clipboard_service: ClipboardService,
+    pub quick_link_service: QuickLinkService,
 }
 
 impl AppState {
@@ -25,12 +29,22 @@ impl AppState {
         let mut hotkey_service = HotkeyService::new(DefaultHotkeyAdapter::default());
         hotkey_service.refresh_hotkeys(&settings.hotkeys, &[])?;
 
+        let clipboard_service = ClipboardService::new(
+            Box::new(DefaultClipboardAdapter::default()),
+            Box::new(DefaultPasteAdapter::default()),
+        );
+
+        let quick_link_service =
+            QuickLinkService::new(Box::new(DefaultUrlOpener::default()));
+
         Ok(Self {
             app_name: omni_core::APP_NAME,
             platform,
             connection: Mutex::new(connection),
             settings_service,
             hotkey_service: Mutex::new(hotkey_service),
+            clipboard_service,
+            quick_link_service,
         })
     }
 
@@ -56,6 +70,8 @@ impl AppState {
             .lock()
             .map_err(|_| omni_core::AppError::platform("快捷键服务状态异常"))?
             .refresh_hotkeys(&saved.hotkeys, &[])?;
+
+        self.clipboard_service.run_cleanup(&connection, &saved.clipboard)?;
 
         Ok(saved)
     }
