@@ -9,6 +9,9 @@ mod imp;
 #[cfg(target_os = "windows")]
 pub use imp::*;
 
+#[cfg(target_os = "windows")]
+pub mod hotkey;
+
 #[cfg(not(target_os = "windows"))]
 pub use crate::noop::{
     NoopAppLauncher as WindowsAppLauncher,

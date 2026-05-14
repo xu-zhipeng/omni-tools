@@ -45,11 +45,14 @@ export default function SettingsPage() {
 
   const handleReset = async () => {
     if (!window.confirm('确定重置所有设置为默认值？')) return;
+    setError(null);
     try {
       const defaults = await resetSettings();
       setSettings(defaults);
     } catch (e: any) {
       setError(typeof e === 'string' ? e : e?.message || '重置失败');
+      // 数据库已在后端更新，重新加载确保 UI 与服务端同步
+      getSettings().then(setSettings).catch(() => {});
     }
   };
 

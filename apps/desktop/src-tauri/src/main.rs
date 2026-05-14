@@ -5,7 +5,7 @@ mod services;
 mod state;
 
 use state::AppState;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use tracing::info;
 
 fn init_logging() {
@@ -56,9 +56,20 @@ fn main() {
         .manage(app_state)
         .setup(|app| {
             let handle = app.handle().clone();
+
+            // 启动剪切板监控线程
             std::thread::spawn(move || {
                 clipboard_monitor_loop(handle);
             });
+
+            // 启动全局快捷键监听线程
+            let handle_hotkey = app.handle().clone();
+            std::thread::spawn(move || {
+                if let Err(e) = hotkey_listener_loop(handle_hotkey) {
+                    tracing::error!(%e, "全局快捷键监听线程启动失败");
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -123,4 +134,46 @@ fn clipboard_monitor_loop(handle: tauri::AppHandle) {
             tracing::warn!(%error, "clipboard monitor: failed to record clipboard content");
         }
     }
+}
+
+fn hotkey_listener_loop(handle: tauri::AppHandle) -> Result<(), String> {
+    let state = handle.state::<AppState>();
+    let registered = state
+        .hotkey_service
+        .lock()
+        .map_err(|_| "快捷键服务状态异常".to_string())?
+        .registered_hotkeys()
+        .clone();
+    drop(state);
+
+    if registered.is_empty() {
+        info!("没有配置的全局快捷键，跳过监听");
+        return Ok(());
+    }
+
+    let registrations: Vec<(String, String)> = registered.into_iter().collect();
+    let rx = omni_platform::windows::hotkey::start_hotkey_listener(registrations)?;
+
+    info!("全局快捷键监听已就绪");
+
+    while let Ok(event) = rx.recv() {
+        // 将应用窗口提到前台（即使被其他窗口覆盖或最小化）
+        if let Some(window) = handle.get_webview_window("main") {
+            let _ = window.unminimize();
+            // Windows 前景窗口策略限制下，短时置顶确保窗口弹出
+            let win = window.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                let _ = win.set_always_on_top(false);
+            });
+            let _ = window.set_always_on_top(true);
+            let _ = window.set_focus();
+        }
+
+        if let Err(e) = handle.emit("hotkey-triggered", &event.action) {
+            tracing::error!(%e, "发送快捷键事件失败");
+        }
+    }
+
+    Ok(())
 }

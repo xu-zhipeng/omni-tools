@@ -1,7 +1,19 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { Search, ClipboardList, Globe, Terminal, Copy, ExternalLink, Play } from 'lucide-react';
-import { searchAll, executeSearchResult, copyClipboardItem } from '../services/api';
-import type { SearchResult, SearchScope } from '../types';
+import { useState, useEffect, useRef, useCallback } from "react";
+import {
+  Search,
+  ClipboardList,
+  Globe,
+  Terminal,
+  Copy,
+  ExternalLink,
+  Play,
+} from "lucide-react";
+import {
+  searchAll,
+  executeSearchResult,
+  copyClipboardItem,
+} from "../services/api";
+import type { SearchResult, SearchScope } from "../types";
 
 interface Props {
   defaultScope?: SearchScope;
@@ -15,18 +27,19 @@ const typeIcons: Record<string, typeof ClipboardList> = {
 };
 
 const typeLabels: Record<string, string> = {
-  clipboard: '剪切板',
-  quick_link: '网页快开',
-  app_shortcut: '应用启动',
+  clipboard: "剪切板",
+  quick_link: "网页快开",
+  app_shortcut: "应用启动",
 };
 
 function formatTime(iso: string | null): string {
-  if (!iso) return '';
+  if (!iso) return "";
   const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
   const now = new Date();
   const diffMs = now.getTime() - d.getTime();
   const mins = Math.floor(diffMs / 60000);
-  if (mins < 1) return '刚刚';
+  if (mins < 1) return "刚刚";
   if (mins < 60) return `${mins}分钟前`;
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return `${hrs}小时前`;
@@ -34,8 +47,11 @@ function formatTime(iso: string | null): string {
   return `${days}天前`;
 }
 
-export default function SearchOverlay({ defaultScope = 'all', onClose }: Props) {
-  const [query, setQuery] = useState('');
+export default function SearchOverlay({
+  defaultScope = "all",
+  onClose,
+}: Props) {
+  const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -43,28 +59,33 @@ export default function SearchOverlay({ defaultScope = 'all', onClose }: Props) 
   const inputRef = useRef<HTMLInputElement>(null);
   const searchTimeout = useRef<ReturnType<typeof setTimeout>>();
 
-  const doSearch = useCallback(async (q: string) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await searchAll(q, defaultScope);
-      setResults(res);
-      setSelectedIndex(0);
-    } catch (e: any) {
-      setError(typeof e === 'string' ? e : e?.message || '搜索失败');
-    } finally {
-      setLoading(false);
-    }
-  }, [defaultScope]);
+  const doSearch = useCallback(
+    async (q: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await searchAll(q, defaultScope);
+        setResults(res);
+        setSelectedIndex(0);
+      } catch (e: any) {
+        setError(typeof e === "string" ? e : e?.message || "搜索失败");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [defaultScope],
+  );
 
   useEffect(() => {
-    doSearch('');
+    doSearch("");
   }, [doSearch]);
 
   useEffect(() => {
     if (searchTimeout.current) clearTimeout(searchTimeout.current);
     searchTimeout.current = setTimeout(() => doSearch(query), 150);
-    return () => { if (searchTimeout.current) clearTimeout(searchTimeout.current); };
+    return () => {
+      if (searchTimeout.current) clearTimeout(searchTimeout.current);
+    };
   }, [query, doSearch]);
 
   useEffect(() => {
@@ -73,22 +94,22 @@ export default function SearchOverlay({ defaultScope = 'all', onClose }: Props) 
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === "Escape") {
         onClose?.();
       }
     };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
   }, [onClose]);
 
   const handleKeyDown = async (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown') {
+    if (e.key === "ArrowDown") {
       e.preventDefault();
-      setSelectedIndex(i => Math.min(i + 1, results.length - 1));
-    } else if (e.key === 'ArrowUp') {
+      setSelectedIndex((i) => Math.min(i + 1, results.length - 1));
+    } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setSelectedIndex(i => Math.max(i - 1, 0));
-    } else if (e.key === 'Enter') {
+      setSelectedIndex((i) => Math.max(i - 1, 0));
+    } else if (e.key === "Enter") {
       e.preventDefault();
       await executeSelected();
     }
@@ -101,7 +122,7 @@ export default function SearchOverlay({ defaultScope = 'all', onClose }: Props) 
       await executeSearchResult(item.id, item.result_type, false);
       onClose?.();
     } catch (e: any) {
-      setError(typeof e === 'string' ? e : e?.message || '执行失败');
+      setError(typeof e === "string" ? e : e?.message || "执行失败");
     }
   };
 
@@ -126,10 +147,14 @@ export default function SearchOverlay({ defaultScope = 'all', onClose }: Props) 
           className="flex-1 bg-transparent text-lg outline-none text-foreground placeholder:text-muted"
           placeholder="搜索剪切板、网页快开、应用..."
           value={query}
-          onChange={e => setQuery(e.target.value)}
+          onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
         />
-        <span className="text-xs text-muted bg-surface px-2 py-1 rounded">ESC 关闭</span>
+        {onClose && (
+          <span className="text-xs text-muted bg-surface px-2 py-1 rounded">
+            esc 关闭
+          </span>
+        )}
       </div>
 
       {/* Loading / Error */}
@@ -139,7 +164,7 @@ export default function SearchOverlay({ defaultScope = 'all', onClose }: Props) 
       {/* Empty state */}
       {!loading && !error && results.length === 0 && (
         <div className="flex-1 flex items-center justify-center text-muted text-sm">
-          {query ? '未找到匹配结果' : '暂无数据'}
+          {query ? "未找到匹配结果" : "暂无数据"}
         </div>
       )}
 
@@ -162,26 +187,51 @@ export default function SearchOverlay({ defaultScope = 'all', onClose }: Props) 
                   <div
                     key={`${item.id}-${type}`}
                     className={`flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-colors ${
-                      isSelected ? 'bg-primary-soft border border-primary/30' : 'hover:bg-card-hover border border-transparent'
+                      isSelected
+                        ? "bg-primary text-white border border-transparent"
+                        : "hover:bg-card-hover border border-transparent"
                     }`}
                     onClick={async () => {
                       try {
-                        await executeSearchResult(item.id, item.result_type, false);
+                        await executeSearchResult(
+                          item.id,
+                          item.result_type,
+                          false,
+                        );
                         onClose?.();
                       } catch {}
                     }}
                     onMouseEnter={() => setSelectedIndex(idx)}
                   >
-                    <Icon className={`w-4 h-4 shrink-0 ${
-                      type === 'clipboard' ? 'text-primary' :
-                      type === 'quick_link' ? 'text-accent' : 'text-success'
-                    }`} />
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isSelected
+                          ? "text-white"
+                          : type === "clipboard"
+                            ? "text-primary"
+                            : type === "quick_link"
+                              ? "text-accent"
+                              : "text-success"
+                      }`}
+                    />
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm truncate">{item.title}</div>
-                      <div className="text-xs text-muted truncate">{item.subtitle}</div>
+                      <div
+                        className={`text-sm truncate ${isSelected ? "text-white" : ""}`}
+                      >
+                        {item.title}
+                      </div>
+                      <div
+                        className={`text-xs truncate ${isSelected ? "text-white/70" : "text-muted"}`}
+                      >
+                        {item.subtitle}
+                      </div>
                     </div>
-                    <div className="text-xs text-muted shrink-0">
-                      {formatTime(item.id.startsWith('clip_') ? item.id.slice(5) : null)}
+                    <div
+                      className={`text-xs shrink-0 ${isSelected ? "text-white/70" : "text-muted"}`}
+                    >
+                      {formatTime(
+                        item.id.startsWith("clip_") ? item.id.slice(5) : null,
+                      )}
                     </div>
                   </div>
                 );
@@ -195,7 +245,7 @@ export default function SearchOverlay({ defaultScope = 'all', onClose }: Props) 
       <div className="flex items-center gap-4 px-5 py-2.5 border-t border-border text-xs text-muted">
         <span>↑↓ 选择</span>
         <span>⏎ 执行</span>
-        <span>ESC 关闭</span>
+        {onClose && <span>esc 关闭</span>}
       </div>
     </div>
   );

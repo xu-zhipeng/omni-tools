@@ -225,6 +225,8 @@ impl Drop for ClipBoardGuard {
 
 实现 `HotkeyAdapter` trait，使用 Win32 `RegisterHotKey` / `UnregisterHotKey` API 注册全局快捷键。
 
+> **实现说明：** `WindowsHotkeyAdapter` 为应用层快捷键注册表（内存级维护），实际 OS 级注册在独立模块 `hotkey.rs` 中完成。详见第 6 节。
+
 **实现细节：**
 
 ```rust
@@ -859,6 +861,28 @@ crates/omni-platform/src/
     app_launcher.rs  ← WindowsAppLauncher (+ 窗口查找)
     app_metadata.rs  ← WindowsAppMetadataReader (+ VERSIONINFO 解析)
 ```
+
+### 4.7 全局快捷键监听模块（hotkey.rs）
+
+**文件位置：** `crates/omni-platform/src/windows/hotkey.rs`
+
+**设计说明：**
+- `WindowsHotkeyAdapter` 仅维护应用层注册表（内存级），不执行 OS 级注册。
+- 实际 OS 级快捷键注册由独立模块 `hotkey::start_hotkey_listener()` 在后台线程完成。
+
+**实现方式：**
+- 后台线程在初始化时通过 `RegisterHotKey` 注册所有快捷键（HotKey ID 1-based）。
+- 随即进入 `PeekMessageW` 消息循环，等待 `WM_HOTKEY` 消息。
+- 收到消息后通过 `mpsc::channel` 将 `HotkeyEvent { action }` 发送给主线程。
+- `RegisterHotKey` 与 `PeekMessageW` 必须在同一线程，确保消息正确送达。
+- 单个快捷键注册失败不会导致整体崩溃，跳过失败项并记录 warn 日志。
+- 启用 `MOD_NOREPEAT` 防止长按重复触发。
+
+**与 Tauri 集成：**
+- `main.rs` 的 `setup()` 回调中启动 `hotkey_listener_loop`。
+- 从 `AppState` 读取 `HotkeyService` 中已注册的快捷键列表。
+- 循环中收到事件时：先将 Tauri 窗口提到前台（unminimize + set_always_on_top + set_focus），再通过 `handle.emit()` 发送 `hotkey-triggered` 事件给前端。
+- 前端 `App.tsx` 通过 `listen('hotkey-triggered')` 接收，`payload === 'open_search'` 时设置 `showOverlay = true`。
 
 ## 5. 错误处理策略
 

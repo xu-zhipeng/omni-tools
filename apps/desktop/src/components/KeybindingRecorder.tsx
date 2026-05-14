@@ -64,6 +64,10 @@ export default function KeybindingRecorder({ value, onChange, placeholder = '点
       const formatted = formatKeys(e);
       if (formatted) {
         setTempKeys(formatted);
+        // 修饰键（Ctrl/Alt/Shift/Command）单独按下时不停止录制
+        if (['Control', 'Meta', 'Alt', 'Shift'].includes(e.key)) {
+          return;
+        }
         onChange(formatted);
         setRecording(false);
       }

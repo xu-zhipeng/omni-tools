@@ -91,6 +91,7 @@ pub trait HotkeyAdapter: Send + Sync {
 - `RegisterHotKey` 需要一个有效的窗口句柄接收 `WM_HOTKEY` 消息
 - 在 Tauri 中，需要获得主窗口句柄或将快捷键事件桥接到 Tauri 的事件系统
 - 系统级快捷键冲突（如 `Ctrl+C`）应优雅处理
+- 系统级快捷键（打开搜索、剪切板历史、网页快开、应用快捷启动）允许为空或无效值，启动时遇到无效配置应跳过并记录警告而非崩溃；应用专属快捷键仍需强制校验
 
 ### 3.3 PasteAdapter（模拟粘贴）
 

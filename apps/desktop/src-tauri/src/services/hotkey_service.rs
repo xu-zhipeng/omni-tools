@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use omni_core::{validation::validate_hotkey_format, AppError, AppResult, HotkeySettings};
 use omni_platform::{HotkeyAdapter, HotkeyRegistration};
+use tracing::warn;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppHotkeyBinding {
@@ -100,7 +101,10 @@ fn push_hotkey_registration(
         return Ok(());
     };
 
-    validate_hotkey_format(accelerator)?;
+    if let Err(e) = validate_hotkey_format(accelerator) {
+        warn!("跳过无效快捷键配置 {}: {}", action, e);
+        return Ok(());
+    }
     registrations.push(HotkeyRegistration {
         action: action.to_string(),
         accelerator: accelerator.to_string(),
