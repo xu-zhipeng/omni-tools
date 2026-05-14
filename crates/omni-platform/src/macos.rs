@@ -3,6 +3,8 @@ use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use omni_core::{AppError, AppResult};
@@ -240,6 +242,32 @@ impl AppMetadataReader for MacOsAppMetadataReader {
             icon_path: normalized_path,
         })
     }
+}
+
+/// macOS 全局快捷键监听（占位实现）。
+///
+/// macOS 需要辅助功能权限才能注册全局快捷键，当前版本暂未实现真正的
+/// 全局快捷键注册，仅保持通道存活以便监听线程响应重载信号。
+pub fn start_hotkey_listener(
+    registrations: Vec<(String, String)>,
+    stop: Arc<AtomicBool>,
+) -> Result<mpsc::Receiver<crate::traits::HotkeyEvent>, String> {
+    let (tx, rx) = mpsc::channel();
+
+    std::thread::spawn(move || {
+        // 保持引用使通道不关闭，直到收到停止信号
+        let _tx = tx;
+        let _registrations = registrations;
+
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    });
+
+    Ok(rx)
 }
 
 fn build_change_token(value: &str) -> String {

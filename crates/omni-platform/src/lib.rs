@@ -6,11 +6,36 @@ pub mod windows;
 
 pub use traits::{
     AppLauncher, AppMetadata, AppMetadataReader, ClipboardAdapter, HotkeyAdapter,
-    HotkeyRegistration, PasteAdapter, UrlOpener,
+    HotkeyEvent, HotkeyRegistration, PasteAdapter, UrlOpener,
 };
+
+use std::sync::mpsc;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 pub fn platform_ready() -> bool {
     true
+}
+
+pub fn start_hotkey_listener(
+    registrations: Vec<(String, String)>,
+    stop: Arc<AtomicBool>,
+) -> Result<mpsc::Receiver<HotkeyEvent>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::hotkey::start_hotkey_listener(registrations, stop)
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        macos::start_hotkey_listener(registrations, stop)
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let _ = (registrations, stop);
+        Err("Linux 暂未实现全局快捷键监听".to_string())
+    }
 }
 
 #[cfg(target_os = "macos")]

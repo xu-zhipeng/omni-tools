@@ -9,11 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tracing::{info, warn};
 
-/// 全局快捷键事件。
-#[derive(Debug, Clone)]
-pub struct HotkeyEvent {
-    pub action: String,
-}
+use crate::traits::HotkeyEvent;
 
 struct ParsedHotkey {
     modifiers: u32,

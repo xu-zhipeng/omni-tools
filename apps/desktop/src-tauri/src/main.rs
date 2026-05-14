@@ -261,7 +261,7 @@ fn hotkey_listener_loop(
 
         // 启动新监听器
         let stop = Arc::new(AtomicBool::new(false));
-        let rx = omni_platform::windows::hotkey::start_hotkey_listener(registrations, stop.clone())?;
+        let rx = omni_platform::start_hotkey_listener(registrations, stop.clone())?;
         stop_flag = Some(stop);
 
         info!("全局快捷键监听已就绪");

@@ -7,6 +7,12 @@ pub struct HotkeyRegistration {
     pub accelerator: String,
 }
 
+/// 全局快捷键事件（跨平台）
+#[derive(Debug, Clone)]
+pub struct HotkeyEvent {
+    pub action: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AppMetadata {
     pub name: Option<String>,
