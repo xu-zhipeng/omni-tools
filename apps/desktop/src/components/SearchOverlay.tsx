@@ -160,19 +160,21 @@ export default function SearchOverlay({
   return (
     <div className="flex flex-col h-full bg-background">
       {/* Search Input */}
-      <div className="flex items-center gap-3 px-5 py-4 border-b border-border">
-        <Search className="w-5 h-5 text-muted shrink-0" />
-        <input
-          ref={inputRef}
-          className="flex-1 bg-transparent text-lg outline-none text-foreground placeholder:text-muted"
-          placeholder="搜索剪切板、网页快开、应用..."
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={handleKeyDown}
-        />
-        <span className="text-xs text-muted bg-surface px-2 py-1 rounded">
-          esc 最小化
-        </span>
+      <div className="px-4 pt-4 pb-3">
+        <div className="flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-card border border-border shadow-sm transition-shadow duration-150 has-[:focus]:shadow-md has-[:focus]:border-primary">
+          <Search className="w-5 h-5 text-muted shrink-0" />
+          <input
+            ref={inputRef}
+            className="flex-1 bg-transparent text-base outline-none focus-visible:outline-none border-0 p-0 text-foreground placeholder:text-muted"
+            placeholder="搜索剪切板、网页快开、应用..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={handleKeyDown}
+          />
+          <span className="text-[11px] text-muted px-2 py-1 rounded-lg bg-surface/60">
+            esc 最小化
+          </span>
+        </div>
       </div>
 
       {/* Loading / Error */}
