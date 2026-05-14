@@ -1,0 +1,196 @@
+use std::collections::{HashMap, HashSet};
+
+use omni_core::{validation::validate_hotkey_format, AppError, AppResult, HotkeySettings};
+use omni_platform::{HotkeyAdapter, HotkeyRegistration};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppHotkeyBinding {
+    pub app_id: String,
+    pub accelerator: String,
+}
+
+pub struct HotkeyService<A: HotkeyAdapter> {
+    adapter: A,
+    registered: HashMap<String, String>,
+}
+
+impl<A: HotkeyAdapter> HotkeyService<A> {
+    pub fn new(adapter: A) -> Self {
+        Self {
+            adapter,
+            registered: HashMap::new(),
+        }
+    }
+
+    pub fn refresh_hotkeys(
+        &mut self,
+        settings: &HotkeySettings,
+        app_bindings: &[AppHotkeyBinding],
+    ) -> AppResult<()> {
+        let registrations = collect_registrations(settings, app_bindings)?;
+
+        self.adapter.unregister_all()?;
+        self.registered.clear();
+
+        for registration in registrations {
+            self.adapter.register(&registration)?;
+            self.registered
+                .insert(registration.action, registration.accelerator);
+        }
+
+        Ok(())
+    }
+
+    pub fn unregister_all(&mut self) -> AppResult<()> {
+        self.adapter.unregister_all()?;
+        self.registered.clear();
+        Ok(())
+    }
+
+    pub fn registered_hotkeys(&self) -> &HashMap<String, String> {
+        &self.registered
+    }
+}
+
+fn collect_registrations(
+    settings: &HotkeySettings,
+    app_bindings: &[AppHotkeyBinding],
+) -> AppResult<Vec<HotkeyRegistration>> {
+    let mut registrations = Vec::new();
+
+    push_hotkey_registration(
+        &mut registrations,
+        "open_search",
+        settings.open_search.as_deref(),
+    )?;
+    push_hotkey_registration(
+        &mut registrations,
+        "open_clipboard_history",
+        settings.open_clipboard_history.as_deref(),
+    )?;
+    push_hotkey_registration(
+        &mut registrations,
+        "open_quick_link",
+        settings.open_quick_link.as_deref(),
+    )?;
+    push_hotkey_registration(
+        &mut registrations,
+        "open_app_shortcut",
+        settings.open_app_shortcut.as_deref(),
+    )?;
+
+    for app_binding in app_bindings {
+        push_hotkey_registration(
+            &mut registrations,
+            &format!("launch_app:{}", app_binding.app_id),
+            Some(&app_binding.accelerator),
+        )?;
+    }
+
+    validate_conflicts(&registrations)?;
+    Ok(registrations)
+}
+
+fn push_hotkey_registration(
+    registrations: &mut Vec<HotkeyRegistration>,
+    action: &str,
+    accelerator: Option<&str>,
+) -> AppResult<()> {
+    let Some(accelerator) = accelerator.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(());
+    };
+
+    validate_hotkey_format(accelerator)?;
+    registrations.push(HotkeyRegistration {
+        action: action.to_string(),
+        accelerator: accelerator.to_string(),
+    });
+    Ok(())
+}
+
+fn validate_conflicts(registrations: &[HotkeyRegistration]) -> AppResult<()> {
+    let mut seen = HashSet::new();
+
+    for registration in registrations {
+        if !seen.insert(registration.accelerator.clone()) {
+            return Err(AppError::hotkey_conflict(format!(
+                "快捷键 `{}` 存在应用内部冲突",
+                registration.accelerator
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use omni_core::{AppResult, HotkeySettings};
+    use omni_platform::{HotkeyAdapter, HotkeyRegistration};
+
+    use super::{AppHotkeyBinding, HotkeyService};
+
+    #[derive(Default)]
+    struct FakeHotkeyAdapter {
+        registered: std::sync::Mutex<Vec<HotkeyRegistration>>,
+    }
+
+    impl HotkeyAdapter for FakeHotkeyAdapter {
+        fn register(&self, registration: &HotkeyRegistration) -> AppResult<()> {
+            self.registered
+                .lock()
+                .expect("mutex should not be poisoned")
+                .push(registration.clone());
+            Ok(())
+        }
+
+        fn unregister(&self, _accelerator: &str) -> AppResult<()> {
+            Ok(())
+        }
+
+        fn unregister_all(&self) -> AppResult<()> {
+            self.registered
+                .lock()
+                .expect("mutex should not be poisoned")
+                .clear();
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn should_register_default_hotkeys() {
+        let adapter = FakeHotkeyAdapter::default();
+        let mut service = HotkeyService::new(adapter);
+        let settings = HotkeySettings::for_platform(omni_core::TargetPlatform::MacOs);
+
+        service
+            .refresh_hotkeys(&settings, &[])
+            .expect("default hotkeys should register");
+
+        assert_eq!(service.registered_hotkeys().len(), 4);
+    }
+
+    #[test]
+    fn should_detect_conflicting_app_hotkeys() {
+        let adapter = FakeHotkeyAdapter::default();
+        let mut service = HotkeyService::new(adapter);
+        let settings = HotkeySettings {
+            open_search: Some("Option+Space".to_string()),
+            open_clipboard_history: None,
+            open_quick_link: None,
+            open_app_shortcut: None,
+        };
+
+        let error = service
+            .refresh_hotkeys(
+                &settings,
+                &[AppHotkeyBinding {
+                    app_id: "demo".to_string(),
+                    accelerator: "Option+Space".to_string(),
+                }],
+            )
+            .expect_err("duplicate hotkey should be rejected");
+
+        assert!(error.to_string().contains("应用内部冲突"));
+    }
+}
