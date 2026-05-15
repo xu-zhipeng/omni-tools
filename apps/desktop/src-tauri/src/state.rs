@@ -49,8 +49,7 @@ impl AppState {
             Box::new(DefaultPasteAdapter::default()),
         );
 
-        let quick_link_service =
-            QuickLinkService::new(Box::new(DefaultUrlOpener::default()));
+        let quick_link_service = QuickLinkService::new(Box::new(DefaultUrlOpener::default()));
 
         Ok(Self {
             app_name: omni_core::APP_NAME,
@@ -122,6 +121,11 @@ impl AppState {
             .lock()
             .map_err(|_| omni_core::AppError::platform("快捷键服务状态异常"))?
             .refresh_hotkeys(&settings.hotkeys, &app_bindings)?;
+
+        // 应用快捷键增删改后，同步通知运行中的 OS 级监听器重载。
+        if let Some(tx) = self.hotkey_reload_tx.lock().unwrap().as_ref() {
+            let _ = tx.send(());
+        }
 
         Ok(())
     }

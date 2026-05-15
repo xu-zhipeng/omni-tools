@@ -175,6 +175,25 @@ fn main() {
         .expect("failed to run tauri application");
 }
 
+fn trigger_hotkey_action(handle: &tauri::AppHandle, action: &str) {
+    if let Some(window) = handle.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let win = window.clone();
+        // 先短暂置顶再恢复，尽量保证从其他应用切回时窗口能稳定抢到前台焦点。
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let _ = win.set_always_on_top(false);
+        });
+        let _ = window.set_always_on_top(true);
+        let _ = window.set_focus();
+    }
+
+    if let Err(e) = handle.emit("hotkey-triggered", action) {
+        tracing::error!(%e, "发送快捷键事件失败");
+    }
+}
+
 fn clipboard_monitor_loop(handle: tauri::AppHandle) {
     let poll_interval = std::time::Duration::from_millis(500);
     info!("clipboard monitor started");
@@ -275,22 +294,7 @@ fn hotkey_listener_loop(
 
             match rx.recv_timeout(std::time::Duration::from_millis(200)) {
                 Ok(event) => {
-                    // 将应用窗口提到前台
-                    if let Some(window) = handle.get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.unminimize();
-                        let win = window.clone();
-                        std::thread::spawn(move || {
-                            std::thread::sleep(std::time::Duration::from_millis(50));
-                            let _ = win.set_always_on_top(false);
-                        });
-                        let _ = window.set_always_on_top(true);
-                        let _ = window.set_focus();
-                    }
-
-                    if let Err(e) = handle.emit("hotkey-triggered", &event.action) {
-                        tracing::error!(%e, "发送快捷键事件失败");
-                    }
+                    trigger_hotkey_action(&handle, &event.action);
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {

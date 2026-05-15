@@ -13,6 +13,16 @@ thiserror.workspace = true
 tracing.workspace = true
 omni-core = { path = "../omni-core" }
 
+# macOS 平台适配（仅 macOS 目标编译）
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+
+# Linux 平台适配（仅 Linux 目标编译）
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", features = ["blocking"] }
+
 # Windows 平台适配（仅 Windows 目标编译）
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [

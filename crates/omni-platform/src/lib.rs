@@ -33,8 +33,7 @@ pub fn start_hotkey_listener(
 
     #[cfg(target_os = "linux")]
     {
-        let _ = (registrations, stop);
-        Err("Linux 暂未实现全局快捷键监听".to_string())
+        linux::start_hotkey_listener(registrations, stop)
     }
 }
 

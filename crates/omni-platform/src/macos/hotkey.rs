@@ -1,110 +1,50 @@
-//! macOS 全局快捷键 —— Carbon `RegisterEventHotKey` + `ReceiveNextEvent` 事件循环。
+//! macOS 全局快捷键 —— AppKit `NSEvent.addGlobalMonitorForEventsMatchingMask`
 //!
-//! 将应用层快捷键描述（如 `Command+Option+Space`）注册为 OS 级全局热键，
-//! 通过 mpsc 通道向上层发送 `HotkeyEvent`。
+//! 使用 AppKit 全局事件监听 API 捕获键盘事件，在专用线程 run loop 上运行。
 //!
 //! ## 与 Windows 对比
 //! - Windows 使用 `RegisterHotKey` + `PeekMessageW` 消息循环
-//! - macOS 使用 Carbon `RegisterEventHotKey` + `ReceiveNextEvent` 事件循环
+//! - macOS 使用 AppKit 全局事件监听 + run loop 驱动
 //!
 //! ## 权限
-//! macOS **不需要** 辅助功能/输入监控权限即可使用 `RegisterEventHotKey`。
-//! 这与 `CGEventTap` 不同（后者需要 accessibility 权限）。
+//! 自 macOS 10.15 起需要**辅助功能（Accessibility）权限**。
+//! 用户需在「系统设置 → 隐私与安全性 → 辅助功能」中授予权限。
+//! 这与 `CGEventTap` 等价，与 Carbon `RegisterEventHotKey`（无需权限）不同。
+//!
+//! ## 与 Carbon 的主要区别
+//! - Carbon 注册内核级 EventHotKey，无回调解耦
+//! - AppKit 监听所有键盘事件并在回调中匹配
 
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use tracing::{info, warn};
 
+use objc2::rc::Retained;
+use objc2::runtime::NSObject;
+use objc2::{msg_send, sel};
+use objc2_app_kit::NSEvent;
+
 use crate::traits::HotkeyEvent;
 
-// ===== Carbon Framework FFI =====
-mod carbon {
-    #![allow(non_camel_case_types, dead_code)]
+// ===== NSEventModifierFlags =====
+// 只关心四个热键修饰键，其余（CapsLock、NumericPad、Function 等）不参与匹配
+const NS_COMMAND: u64 = 0x100000;
+const NS_CONTROL: u64 = 0x40000;
+const NS_OPTION: u64 = 0x80000;
+const NS_SHIFT: u64 = 0x20000;
+const HOTKEY_MODIFIER_MASK: u64 = NS_COMMAND | NS_CONTROL | NS_OPTION | NS_SHIFT;
 
-    use std::ffi::c_void;
-
-    pub type OSStatus = i32;
-    pub type EventHotKeyRef = *mut c_void;
-    pub type EventRef = *mut c_void;
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct EventHotKeyID {
-        pub signature: u32,
-        pub id: u32,
-    }
-
-    #[repr(C)]
-    pub struct EventTypeSpec {
-        pub event_class: u32,
-        pub event_kind: u32,
-    }
-
-    // Modifier masks for RegisterEventHotKey
-    pub const cmdKey: u32 = 0x0100;
-    pub const shiftKey: u32 = 0x0200;
-    pub const optionKey: u32 = 0x0800;
-    pub const controlKey: u32 = 0x1000;
-
-    // Four-char-code constants as big-endian u32
-    pub const kEventClassHotKey: u32 = 0x686F7473; // 'hots'
-    pub const kEventHotKeyPressed: u32 = 1;
-
-    // Parameter/type constants for GetEventParameter
-    pub const kEventParamDirectObject: u32 = 0x2D2D2D2D; // '----'
-    pub const typeEventHotKeyID: u32 = 0x686B4944; // 'hkID'
-
-    // App hotkey signature
-    pub const APP_SIGNATURE: u32 = 0x4F6D6E69; // 'Omni'
-
-    pub const noErr: OSStatus = 0;
-    pub const eventHotKeyExistsErr: OSStatus = -4973;
-    pub const eventLoopTimedOutErr: OSStatus = -9875;
-
-    #[link(name = "Carbon", kind = "framework")]
-    extern "C" {
-        pub fn RegisterEventHotKey(
-            inHotKeyCode: u16,
-            inHotKeyModifiers: u32,
-            inControlModifiers: u32,
-            inID: EventHotKeyID,
-            inTarget: *mut c_void,
-            outRef: *mut EventHotKeyRef,
-        ) -> OSStatus;
-
-        pub fn UnregisterEventHotKey(inHotKey: EventHotKeyRef) -> OSStatus;
-
-        pub fn GetCurrentEventTarget() -> *mut c_void;
-
-        pub fn ReceiveNextEvent(
-            inNumEvents: u32,
-            inList: *const EventTypeSpec,
-            inTimeout: f64,
-            inPullAndDelete: u8,
-            outEvent: *mut EventRef,
-        ) -> OSStatus;
-
-        pub fn GetEventParameter(
-            inEvent: EventRef,
-            inName: u32,
-            inDesiredType: u32,
-            outActualType: *mut u32,
-            inBufferSize: u32,
-            outActualSize: *mut u32,
-            outBuffer: *mut c_void,
-        ) -> OSStatus;
-    }
-}
+// NSEventMaskKeyDown = 1 << 10
+const NS_KEY_DOWN_MASK: u64 = 0x400;
 
 // ===== Key Code Mapping =====
 
-/// macOS 虚拟键码（ANSI 键盘布局，基于物理键位置）。
+/// macOS 虚拟键码（基于 HID 物理键位置，与 Carbon 时代一致）。
 ///
-/// 与 Windows 虚拟键码（VK_A=0x41 字母序）不同，macOS 键码按键盘物理位置
-/// 编址：A=0x00, S=0x01, D=0x02, F=0x03 ……
+/// A=0x00, S=0x01, D=0x02, F=0x03 ……（ANSI 键盘布局）
+/// 方向键支持不带 `Arrow` 前缀（`Up`/`Down`/`Left`/`Right`）和带前缀两种写法。
 fn macos_key_code(name: &str) -> Option<u16> {
     Some(match name {
         "A" => 0x00, "B" => 0x0B, "C" => 0x08, "D" => 0x02, "E" => 0x0E,
@@ -126,17 +66,15 @@ fn macos_key_code(name: &str) -> Option<u16> {
         "PageUp" => 0x74,
         "PageDown" => 0x79,
         "Insert" => 0x72,
-        "Up" => 0x7E,
-        "Down" => 0x7D,
-        "Left" => 0x7B,
-        "Right" => 0x7C,
+        "Up" | "ArrowUp" => 0x7E,
+        "Down" | "ArrowDown" => 0x7D,
+        "Left" | "ArrowLeft" => 0x7B,
+        "Right" | "ArrowRight" => 0x7C,
         "F1" => 0x7A, "F2" => 0x78, "F3" => 0x63, "F4" => 0x76,
         "F5" => 0x60, "F6" => 0x61, "F7" => 0x62, "F8" => 0x64,
         "F9" => 0x65, "F10" => 0x6D, "F11" => 0x67, "F12" => 0x6F,
         "F13" => 0x69, "F14" => 0x6B, "F15" => 0x71, "F16" => 0x6A,
         "F17" => 0x40, "F18" => 0x4F, "F19" => 0x50, "F20" => 0x5A,
-        // F21-F24 在标准 Apple 键盘上不存在（最多到 F19），
-        // 以下值为第三方扩展键盘的常见映射。
         "F21" => 0x41, "F22" => 0x43, "F23" => 0x44, "F24" => 0x45,
         "-" | "_" => 0x1B,
         "=" | "+" => 0x18,
@@ -153,28 +91,28 @@ fn macos_key_code(name: &str) -> Option<u16> {
     })
 }
 
-/// 解析快捷键字符串为 macOS 虚拟键码 + Carbon 修饰键掩码。
+/// 解析快捷键字符串为 macOS 虚拟键码 + AppKit 修饰键掩码。
 ///
 /// 格式：`Ctrl|Alt|Shift|Command + Key`，各部分用 `+` 分隔。
-/// - `Ctrl` / `Control` → `controlKey` (0x1000)
-/// - `Alt` / `Option` → `optionKey` (0x0800)
-/// - `Shift` → `shiftKey` (0x0200)
-/// - `Meta` / `Command` / `Win` / `Super` → `cmdKey` (0x0100)
-fn parse_accelerator_macos(accelerator: &str) -> Result<(u16, u32), String> {
+/// - `Ctrl` / `Control`     → NSEventModifierFlagControl  (0x40000)
+/// - `Alt` / `Option`       → NSEventModifierFlagOption   (0x80000)
+/// - `Shift`                → NSEventModifierFlagShift    (0x20000)
+/// - `Meta` / `Command` / `Win` / `Super` → NSEventModifierFlagCommand (0x100000)
+fn parse_accelerator_macos(accelerator: &str) -> Result<(u16, u64), String> {
     let parts: Vec<&str> = accelerator.split('+').map(str::trim).collect();
     if parts.is_empty() {
         return Err("空快捷键".into());
     }
 
-    let mut modifiers: u32 = 0;
+    let mut modifiers: u64 = 0;
     let mut keys: Vec<&str> = Vec::new();
 
     for part in &parts {
         match *part {
-            "Ctrl" | "Control" => modifiers |= carbon::controlKey,
-            "Alt" | "Option" => modifiers |= carbon::optionKey,
-            "Shift" => modifiers |= carbon::shiftKey,
-            "Meta" | "Command" | "Win" | "Super" => modifiers |= carbon::cmdKey,
+            "Ctrl" | "Control" => modifiers |= NS_CONTROL,
+            "Alt" | "Option" => modifiers |= NS_OPTION,
+            "Shift" => modifiers |= NS_SHIFT,
+            "Meta" | "Command" | "Win" | "Super" => modifiers |= NS_COMMAND,
             _ => keys.push(part),
         }
     }
@@ -186,145 +124,276 @@ fn parse_accelerator_macos(accelerator: &str) -> Result<(u16, u32), String> {
         return Err(format!("无效快捷键组合：{accelerator}"));
     }
 
-    let key_code = macos_key_code(key_name)
-        .ok_or_else(|| format!("未知按键：{key_name}"))?;
+    let key_code = macos_key_code(key_name).ok_or_else(|| format!("未知按键：{key_name}"))?;
 
     Ok((key_code, modifiers))
 }
 
-/// 启动全局快捷键监听线程（macOS 实现）。
+/// 启动全局快捷键监听线程（macOS AppKit 实现）。
 ///
-/// 1. 解析快捷键描述 → macOS 虚拟键码 + Carbon 修饰键掩码
-/// 2. 在当前线程事件目标上通过 `RegisterEventHotKey` 逐一注册
-/// 3. 进入 `ReceiveNextEvent` 事件循环，超时 200ms 以便响应停止信号
-/// 4. 收到热键事件时提取 EventHotKeyID → 通过 mpsc 通道发送 HotkeyEvent
-/// 5. 停止时调用 `UnregisterEventHotKey` 清理
+/// 1. 解析快捷键描述 → 虚拟键码 + AppKit 修饰键掩码
+/// 2. 构建 `(keyCode, modifiers) → action` 映射表
+/// 3. 在专用线程上通过 `NSEvent.addGlobalMonitorForEventsMatchingMask` 注册全局事件监听
+/// 4. 该线程的 run loop 持续运行（200ms 超时），stop 信号到达时退出
+/// 5. 收到匹配的 keyDown 事件时通过 mpsc 发送 `HotkeyEvent`
 pub fn start_hotkey_listener(
     registrations: Vec<(String, String)>,
     stop: Arc<AtomicBool>,
 ) -> Result<mpsc::Receiver<HotkeyEvent>, String> {
     let (tx, rx) = mpsc::channel();
+    let (init_tx, init_rx) = mpsc::channel();
 
     if registrations.is_empty() {
         return Err("没有待注册的快捷键".to_string());
     }
 
-    // 依次注册所有快捷键
-    let mut hotkey_refs: Vec<(i32, carbon::EventHotKeyRef)> = Vec::new();
-    let mut id_to_action: HashMap<i32, String> = HashMap::new();
-    let target = unsafe { carbon::GetCurrentEventTarget() };
-
-    for (idx, (action, accelerator)) in registrations.into_iter().enumerate() {
-        let id = idx as i32 + 1;
-        let (key_code, modifiers) = match parse_accelerator_macos(&accelerator) {
-            Ok(p) => p,
+    // 解析快捷键 → (keyCode, modifiers_mask)
+    let mut key_to_action: HashMap<(u16, u64), String> = HashMap::new();
+    for (action, accelerator) in registrations {
+        match parse_accelerator_macos(&accelerator) {
+            Ok((key_code, modifiers)) => {
+                key_to_action.insert((key_code, modifiers), action);
+            }
             Err(e) => {
                 warn!(action, accelerator, "快捷键格式无效: {e}");
-                continue;
             }
-        };
-
-        let mut hotkey_ref: carbon::EventHotKeyRef = std::ptr::null_mut();
-        let hk_id = carbon::EventHotKeyID {
-            signature: carbon::APP_SIGNATURE,
-            id: id as u32,
-        };
-
-        let status = unsafe {
-            carbon::RegisterEventHotKey(
-                key_code,
-                modifiers,
-                0,
-                hk_id,
-                target,
-                &mut hotkey_ref,
-            )
-        };
-
-        if status == carbon::eventHotKeyExistsErr {
-            warn!(action, accelerator, "快捷键已被其他应用占用");
-            continue;
-        } else if status != carbon::noErr {
-            warn!(action, accelerator, id, "注册全局热键失败: {status}");
-            continue;
         }
-
-        info!(action, accelerator, id, "全局快捷键已注册");
-        hotkey_refs.push((id, hotkey_ref));
-        id_to_action.insert(id, action);
     }
 
-    if id_to_action.is_empty() {
+    if key_to_action.is_empty() {
         return Err("没有成功注册任何全局快捷键".to_string());
     }
 
-    info!(count = id_to_action.len(), "快捷键监听线程已启动");
+    let map = Arc::new(std::sync::Mutex::new(key_to_action));
 
-    std::thread::spawn(move || {
-        let spec = carbon::EventTypeSpec {
-            event_class: carbon::kEventClassHotKey,
-            event_kind: carbon::kEventHotKeyPressed,
-        };
+    let _ = std::thread::Builder::new()
+        .name("hotkey-listener".into())
+        .spawn(move || {
+        // 获取 NSEvent 类
+        let ns_event_cls = NSEvent::class();
 
-        loop {
-            if stop.load(Ordering::Relaxed) {
-                info!("快捷键监听线程收到停止信号");
-                break;
-            }
+        // 创建 block handler
+        let map_ref = Arc::clone(&map);
+        let tx_ref = tx.clone();
 
-            let mut event_ref: carbon::EventRef = std::ptr::null_mut();
-            let status = unsafe {
-                carbon::ReceiveNextEvent(
-                    1,
-                    &spec,
-                    0.2, // 200ms 超时
-                    1,   // pullAndDelete = true
-                    &mut event_ref,
-                )
-            };
+        let handler = objc2::block::Block::new(move |event: &NSObject| {
+            unsafe {
+                let key_code: u16 = msg_send![event, keyCode];
+                let mod_flags: u64 = msg_send![event, modifierFlags];
+                let filtered = mod_flags & HOTKEY_MODIFIER_MASK;
 
-            if status == carbon::noErr && !event_ref.is_null() {
-                let mut hk_id = carbon::EventHotKeyID {
-                    signature: 0,
-                    id: 0,
-                };
-                let _ = unsafe {
-                    carbon::GetEventParameter(
-                        event_ref,
-                        carbon::kEventParamDirectObject,
-                        carbon::typeEventHotKeyID,
-                        std::ptr::null_mut(),
-                        std::mem::size_of::<carbon::EventHotKeyID>() as u32,
-                        std::ptr::null_mut(),
-                        &mut hk_id as *mut _ as *mut c_void,
-                    )
-                };
-
-                if hk_id.signature == carbon::APP_SIGNATURE {
-                    if let Some(action) = id_to_action.get(&(hk_id.id as i32)) {
-                        if tx.send(HotkeyEvent { action: action.clone() }).is_err() {
-                            warn!("快捷键事件接收端已关闭，退出监听线程");
-                            break;
-                        }
+                if let Some(action) = map_ref.lock().unwrap_or_else(|e| e.into_inner()).get(&(key_code, filtered)) {
+                    if tx_ref.send(HotkeyEvent { action: action.clone() }).is_err() {
+                        warn!("快捷键事件接收端已关闭");
                     }
                 }
-            } else if status != carbon::eventLoopTimedOutErr {
-                warn!("快捷键事件循环异常: {status}");
-                break;
+            }
+        });
+
+        // 注册全局监听器（NSEventMaskKeyDown = 0x400）
+        let monitor: *mut NSObject = unsafe {
+            msg_send![
+                ns_event_cls,
+                addGlobalMonitorForEventsMatchingMask: NS_KEY_DOWN_MASK,
+                handler: &*handler,
+            ]
+        };
+
+        if monitor.is_null() {
+            let _ = init_tx.send(Err(
+                "注册 NSEvent 全局监听器失败（可能需要辅助功能权限）".to_string(),
+            ));
+            return;
+        }
+
+        if init_tx.send(Ok(())).is_err() {
+            warn!("快捷键初始化状态发送失败（接收端已关闭）");
+        }
+        info!("AppKit 全局快捷键监听已注册");
+
+        // 通过 NSRunLoop 驱动事件分发
+        unsafe {
+            let run_loop: Retained<NSObject> = msg_send![
+                objc2_foundation::NSRunLoop::class(),
+                currentRunLoop,
+            ];
+            // NSDefaultRunLoopMode = kCFRunLoopDefaultMode
+            let default_mode = objc2_foundation::NSString::from_str("kCFRunLoopDefaultMode");
+
+            while !stop.load(Ordering::Relaxed) {
+                // runMode:beforeDate: 处理完事件或超时后返回
+                let date = objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(0.2);
+                let _: bool = msg_send![
+                    &*run_loop,
+                    runMode: &*default_mode,
+                    beforeDate: &*date,
+                ];
             }
         }
 
-        // 清理所有已注册的热键
-        for (_id, hotkey_ref) in &hotkey_refs {
-            if !hotkey_ref.is_null() {
-                unsafe {
-                    let _ = carbon::UnregisterEventHotKey(*hotkey_ref);
-                }
-            }
+        // 清理
+        unsafe {
+            let _: () = msg_send![ns_event_cls, removeMonitor: monitor];
         }
-
         info!("快捷键监听线程已退出");
     });
 
-    Ok(rx)
+    match init_rx.recv() {
+        Ok(Ok(())) => Ok(rx),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err("全局快捷键监听线程初始化异常".to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ===== macos_key_code tests =====
+
+    #[test]
+    fn should_map_letters() {
+        assert_eq!(macos_key_code("A"), Some(0x00));
+        assert_eq!(macos_key_code("B"), Some(0x0B));
+        assert_eq!(macos_key_code("Z"), Some(0x06));
+    }
+
+    #[test]
+    fn should_map_digits() {
+        assert_eq!(macos_key_code("0"), Some(0x1D));
+        assert_eq!(macos_key_code("5"), Some(0x17));
+        assert_eq!(macos_key_code("9"), Some(0x19));
+    }
+
+    #[test]
+    fn should_map_special_keys() {
+        assert_eq!(macos_key_code("Space"), Some(0x31));
+        assert_eq!(macos_key_code("Enter"), Some(0x24));
+        assert_eq!(macos_key_code("Return"), Some(0x24));
+        assert_eq!(macos_key_code("Escape"), Some(0x35));
+        assert_eq!(macos_key_code("Esc"), Some(0x35));
+        assert_eq!(macos_key_code("Tab"), Some(0x30));
+        assert_eq!(macos_key_code("Backspace"), Some(0x33));
+    }
+
+    #[test]
+    fn should_map_arrow_keys() {
+        assert_eq!(macos_key_code("Up"), Some(0x7E));
+        assert_eq!(macos_key_code("ArrowUp"), Some(0x7E));
+        assert_eq!(macos_key_code("Down"), Some(0x7D));
+        assert_eq!(macos_key_code("ArrowDown"), Some(0x7D));
+        assert_eq!(macos_key_code("Left"), Some(0x7B));
+        assert_eq!(macos_key_code("ArrowLeft"), Some(0x7B));
+        assert_eq!(macos_key_code("Right"), Some(0x7C));
+        assert_eq!(macos_key_code("ArrowRight"), Some(0x7C));
+    }
+
+    #[test]
+    fn should_map_function_keys() {
+        assert_eq!(macos_key_code("F1"), Some(0x7A));
+        assert_eq!(macos_key_code("F12"), Some(0x6F));
+        assert_eq!(macos_key_code("F20"), Some(0x5A));
+        assert_eq!(macos_key_code("F24"), Some(0x45));
+    }
+
+    #[test]
+    fn should_return_none_for_unknown() {
+        assert_eq!(macos_key_code("Invalid"), None);
+        assert_eq!(macos_key_code(""), None);
+    }
+
+    // ===== parse_accelerator_macos tests =====
+
+    #[test]
+    fn should_parse_command_key() {
+        let (key, mods) = parse_accelerator_macos("Command+Space").unwrap();
+        assert_eq!(key, 0x31);
+        assert_eq!(mods, NS_COMMAND);
+    }
+
+    #[test]
+    fn should_parse_control_key() {
+        let (key, mods) = parse_accelerator_macos("Ctrl+K").unwrap();
+        assert_eq!(key, 0x28);
+        assert_eq!(mods, NS_CONTROL);
+    }
+
+    #[test]
+    fn should_parse_option_key() {
+        let (key, mods) = parse_accelerator_macos("Option+X").unwrap();
+        assert_eq!(key, 0x07);
+        assert_eq!(mods, NS_OPTION);
+    }
+
+    #[test]
+    fn should_parse_shift_key() {
+        let (key, mods) = parse_accelerator_macos("Shift+A").unwrap();
+        assert_eq!(key, 0x00);
+        assert_eq!(mods, NS_SHIFT);
+    }
+
+    #[test]
+    fn should_parse_multi_modifier() {
+        let (key, mods) = parse_accelerator_macos("Command+Shift+V").unwrap();
+        assert_eq!(key, 0x09);
+        assert_eq!(mods, NS_COMMAND | NS_SHIFT);
+    }
+
+    #[test]
+    fn should_parse_all_modifiers() {
+        let (key, mods) = parse_accelerator_macos("Ctrl+Alt+Shift+Command+F").unwrap();
+        assert_eq!(key, 0x03);
+        assert_eq!(mods, NS_CONTROL | NS_OPTION | NS_SHIFT | NS_COMMAND);
+    }
+
+    #[test]
+    fn should_parse_meta_as_command() {
+        let (_, mods) = parse_accelerator_macos("Meta+Space").unwrap();
+        assert_eq!(mods, NS_COMMAND);
+    }
+
+    #[test]
+    fn should_parse_win_as_command() {
+        let (_, mods) = parse_accelerator_macos("Win+Space").unwrap();
+        assert_eq!(mods, NS_COMMAND);
+    }
+
+    #[test]
+    fn should_parse_super_as_command() {
+        let (_, mods) = parse_accelerator_macos("Super+Space").unwrap();
+        assert_eq!(mods, NS_COMMAND);
+    }
+
+    #[test]
+    fn should_parse_control_variant() {
+        let (_, mods) = parse_accelerator_macos("Control+Space").unwrap();
+        assert_eq!(mods, NS_CONTROL);
+    }
+
+    #[test]
+    fn should_parse_alt_variant() {
+        let (_, mods) = parse_accelerator_macos("Alt+Space").unwrap();
+        assert_eq!(mods, NS_OPTION);
+    }
+
+    #[test]
+    fn should_reject_empty() {
+        assert!(parse_accelerator_macos("").is_err());
+    }
+
+    #[test]
+    fn should_reject_missing_key() {
+        assert!(parse_accelerator_macos("Ctrl+").is_err());
+        assert!(parse_accelerator_macos("Command+Shift+").is_err());
+    }
+
+    #[test]
+    fn should_reject_unknown_key() {
+        assert!(parse_accelerator_macos("Command+NotExist").is_err());
+    }
+
+    #[test]
+    fn should_reject_extra_keys() {
+        assert!(parse_accelerator_macos("Command+K+V").is_err());
+    }
 }

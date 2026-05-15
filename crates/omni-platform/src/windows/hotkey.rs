@@ -35,7 +35,7 @@ fn parse_accelerator(accelerator: &str) -> Result<ParsedHotkey, String> {
         match *part {
             "Ctrl" | "Control" => modifiers |= 0x0002, // MOD_CONTROL
             "Alt" | "Option" => modifiers |= 0x0001,   // MOD_ALT
-            "Shift" => modifiers |= 0x0004,             // MOD_SHIFT
+            "Shift" => modifiers |= 0x0004,            // MOD_SHIFT
             "Meta" | "Command" | "Win" | "Super" => modifiers |= 0x0008, // MOD_WIN
             _ => keys.push(part),
         }
@@ -92,10 +92,10 @@ fn key_name_to_vk(name: &str) -> Result<u16, String> {
         "End" => 0x23,
         "PageUp" => 0x21,
         "PageDown" => 0x22,
-        "Up" => 0x26,
-        "Down" => 0x28,
-        "Left" => 0x25,
-        "Right" => 0x27,
+        "Up" | "ArrowUp" => 0x26,
+        "Down" | "ArrowDown" => 0x28,
+        "Left" | "ArrowLeft" => 0x25,
+        "Right" | "ArrowRight" => 0x27,
         "," | "<" => 0xBC,
         "." | ">" => 0xBE,
         ";" | ":" => 0xBA,

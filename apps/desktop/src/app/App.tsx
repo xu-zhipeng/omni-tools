@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import Sidebar, { type TabId } from '../components/Sidebar';
 import SearchOverlay from '../components/SearchOverlay';
@@ -19,8 +19,15 @@ export function App() {
     const unlisten = listen<string>('hotkey-triggered', (event) => {
       const action = event.payload;
       if (action === 'open_search') {
+        // 搜索浮层需要重新挂载，确保每次热键唤起都回到默认搜索态。
         setActiveTab('search');
         setSearchKey((k) => k + 1);
+      } else if (action === 'open_clipboard_history') {
+        setActiveTab('clipboard');
+      } else if (action === 'open_quick_link') {
+        setActiveTab('quicklinks');
+      } else if (action === 'open_app_shortcut') {
+        setActiveTab('appshortcuts');
       } else if (action.startsWith('launch_app:')) {
         const appId = action.slice('launch_app:'.length);
         launchAppShortcut(appId).catch((e) =>
