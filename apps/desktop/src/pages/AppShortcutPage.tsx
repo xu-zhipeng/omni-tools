@@ -122,8 +122,15 @@ export default function AppShortcutPage() {
           form.app_path.trim(),
           form.app_identifier.trim() || undefined,
         ).catch(() => null);
+        const patch: UpdateAppShortcutInput = {};
         if (meta?.icon_path) {
-          await updateAppShortcut(savedId, { icon_path: meta.icon_path });
+          patch.icon_path = meta.icon_path;
+        }
+        if (meta?.bundle_identifier) {
+          patch.app_identifier = meta.bundle_identifier;
+        }
+        if (Object.keys(patch).length > 0) {
+          await updateAppShortcut(savedId, patch);
         }
       }
 
@@ -175,10 +182,12 @@ export default function AppShortcutPage() {
   const fillNameFromPath = async (path: string) => {
     if (!path.trim()) return;
     const meta = await readAppMetadata(path, undefined).catch(() => null);
-    const name = meta?.name;
-    if (name) {
-      setForm(prev => prev.name ? prev : { ...prev, name });
-    }
+    if (!meta) return;
+    setForm(prev => ({
+      ...prev,
+      name: prev.name || meta.name || '',
+      app_identifier: meta.bundle_identifier || prev.app_identifier,
+    }));
   };
 
   const handlePathBlur = () => {
