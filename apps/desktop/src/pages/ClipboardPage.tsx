@@ -52,6 +52,13 @@ export default function ClipboardPage() {
     } catch {}
   };
 
+  const handleDoubleClick = async (id: string) => {
+    try {
+      await copyClipboardItem(id, true);
+      await loadItems();
+    } catch {}
+  };
+
   const handleDelete = async (id: string) => {
     try {
       await deleteClipboardItem(id);
@@ -149,7 +156,8 @@ export default function ClipboardPage() {
         {items.map(item => (
           <div
             key={item.id}
-            className="flex items-start gap-3 px-6 py-3 hover:bg-card-hover transition-colors border-b border-border/50 group"
+            className="flex items-start gap-3 px-6 py-3 hover:bg-card-hover transition-colors border-b border-border/50 group cursor-pointer"
+            onDoubleClick={() => handleDoubleClick(item.id)}
           >
             <div className="flex-1 min-w-0">
               <div className="text-sm truncate">{item.preview}</div>

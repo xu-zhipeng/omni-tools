@@ -215,7 +215,7 @@ export default function QuickLinkPage() {
 
       {/* Modal */}
       {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={resetForm}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="bg-background border border-border rounded-xl shadow-xl w-full max-w-lg mx-4 p-6" onClick={e => e.stopPropagation()}>
             <h2 className="text-base font-medium mb-4">{editingId ? '编辑链接' : '新建链接'}</h2>
             <div className="space-y-3">
