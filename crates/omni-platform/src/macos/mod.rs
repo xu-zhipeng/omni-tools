@@ -8,8 +8,10 @@ use omni_core::{AppError, AppResult};
 
 use crate::traits::{
     AppLauncher, AppMetadata, AppMetadataReader, ClipboardAdapter, HotkeyAdapter,
-    HotkeyRegistration, PasteAdapter, UrlOpener,
+    HotkeyRegistration, UrlOpener,
 };
+#[cfg(target_os = "macos")]
+use crate::traits::PasteAdapter;
 
 #[cfg(target_os = "macos")]
 use objc2::msg_send;
@@ -139,25 +141,90 @@ impl HotkeyAdapter for MacOsHotkeyAdapter {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MacOsPasteAdapter;
 
-// CoreGraphics FFI 常量 —— macOS 虚拟键码 + HID event tap
-const K_CG_HID_EVENT_TAP: u32 = 0;
-const K_CG_EVENT_FLAG_COMMAND: u64 = 0x100000;
-const V_KEY_CODE: u16 = 0x09;
-
-extern "C" {
-    fn CGEventCreateKeyboardEvent(
-        source: *mut std::ffi::c_void,
-        virtualKey: u16,
-        keyDown: bool,
-    ) -> *mut std::ffi::c_void;
-    fn CGEventSetFlags(event: *mut std::ffi::c_void, flags: u64);
-    fn CGEventPost(tap: u32, event: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
-    fn CFRelease(cf: *mut std::ffi::c_void);
+// 确保在主线程执行 AppKit/CoreGraphics 调用
+#[cfg(target_os = "macos")]
+fn ensure_main_thread() -> AppResult<()> {
+    unsafe {
+        let cls = objc2::runtime::AnyClass::get(c"NSThread")
+            .ok_or_else(|| AppError::platform("无法获取 NSThread 类"))?;
+        let is_main: bool = msg_send![cls, isMainThread];
+        if !is_main {
+            return Err(AppError::platform(
+                "paste() 必须在主线程调用",
+            ));
+        }
+    }
+    Ok(())
 }
 
-impl PasteAdapter for MacOsPasteAdapter {
-    fn paste(&self) -> AppResult<()> {
-        // Step 1: 从进程内部调 [NSApp hide:nil]，隐藏应用并失活
+#[cfg(target_os = "macos")]
+mod paste_impl {
+    use objc2::msg_send;
+    use omni_core::{AppError, AppResult};
+    use super::ensure_main_thread;
+
+    // CoreGraphics FFI 常量 —— macOS 虚拟键码 + HID event tap
+    const K_CG_HID_EVENT_TAP: u32 = 0;
+    const K_CG_EVENT_FLAG_COMMAND: u64 = 0x100000;
+    const V_KEY_CODE: u16 = 0x09;
+
+    extern "C" {
+        fn CGEventCreateKeyboardEvent(
+            source: *mut std::ffi::c_void,
+            virtualKey: u16,
+            keyDown: bool,
+        ) -> *mut std::ffi::c_void;
+        fn CGEventSetFlags(event: *mut std::ffi::c_void, flags: u64);
+        // CGEventPost 返回 CGError（int32_t）
+        fn CGEventPost(tap: u32, event: *mut std::ffi::c_void) -> i32;
+        fn CFRelease(cf: *mut std::ffi::c_void);
+    }
+
+    /// CGEventPost 注入 Cmd+V
+    fn paste_via_cgevent() -> AppResult<()> {
+        unsafe {
+            let key_down = CGEventCreateKeyboardEvent(std::ptr::null_mut(), V_KEY_CODE, true);
+            if key_down.is_null() {
+                return Err(AppError::platform("CGEventCreateKeyboardEvent(keyDown) 失败"));
+            }
+            CGEventSetFlags(key_down, K_CG_EVENT_FLAG_COMMAND);
+            CGEventPost(K_CG_HID_EVENT_TAP, key_down);
+            CFRelease(key_down);
+
+            let key_up = CGEventCreateKeyboardEvent(std::ptr::null_mut(), V_KEY_CODE, false);
+            if key_up.is_null() {
+                return Err(AppError::platform("CGEventCreateKeyboardEvent(keyUp) 失败"));
+            }
+            CGEventSetFlags(key_up, K_CG_EVENT_FLAG_COMMAND);
+            CGEventPost(K_CG_HID_EVENT_TAP, key_up);
+            CFRelease(key_up);
+        }
+        Ok(())
+    }
+
+    /// osascript 回退方案
+    fn paste_via_osascript() -> AppResult<()> {
+        let status = std::process::Command::new("osascript")
+            .args([
+                "-e",
+                "tell application \"System Events\" to keystroke \"v\" using command down",
+            ])
+            .status()
+            .map_err(|error| AppError::platform(format!("执行 osascript 失败：{error}")))?;
+
+        if status.success() {
+            Ok(())
+        } else {
+            Err(AppError::permission_denied(
+                "macOS 自动粘贴失败，可能缺少辅助功能权限",
+            ))
+        }
+    }
+
+    pub fn paste() -> AppResult<()> {
+        ensure_main_thread()?;
+
+        // Step 1: 隐藏应用以失活
         unsafe {
             let cls = objc2::runtime::AnyClass::get(c"NSApplication")
                 .ok_or_else(|| AppError::platform("无法获取 NSApplication 类"))?;
@@ -169,26 +236,15 @@ impl PasteAdapter for MacOsPasteAdapter {
         // 等待应用切换完成
         std::thread::sleep(std::time::Duration::from_millis(200));
 
-        // Step 2: 通过 CoreGraphics 直接注入 Cmd+V（不经过 osascript/System Events）
-        unsafe {
-            let key_down = CGEventCreateKeyboardEvent(std::ptr::null_mut(), V_KEY_CODE, true);
-            if key_down.is_null() {
-                return Err(AppError::platform("CGEventCreateKeyboardEvent 失败"));
-            }
-            CGEventSetFlags(key_down, K_CG_EVENT_FLAG_COMMAND);
-            CGEventPost(K_CG_HID_EVENT_TAP, key_down);
-            CFRelease(key_down);
+        // Step 2: 优先 CGEventPost 注入，失败则回退到 osascript
+        paste_via_cgevent().or_else(|_| paste_via_osascript())
+    }
+}
 
-            let key_up = CGEventCreateKeyboardEvent(std::ptr::null_mut(), V_KEY_CODE, false);
-            if key_up.is_null() {
-                return Err(AppError::platform("CGEventCreateKeyboardEvent 失败"));
-            }
-            CGEventSetFlags(key_up, K_CG_EVENT_FLAG_COMMAND);
-            CGEventPost(K_CG_HID_EVENT_TAP, key_up);
-            CFRelease(key_up);
-        }
-
-        Ok(())
+#[cfg(target_os = "macos")]
+impl PasteAdapter for MacOsPasteAdapter {
+    fn paste(&self) -> AppResult<()> {
+        paste_impl::paste()
     }
 }
 
