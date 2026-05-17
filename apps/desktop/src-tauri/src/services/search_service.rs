@@ -2,8 +2,8 @@ use chrono::{DateTime, Utc};
 use tracing::debug;
 
 use omni_core::{
-    AppResult, ClipboardSettings, SearchAction,
-    SearchQuery, SearchResult, SearchResultType, SearchScope,
+    AppResult, AppShortcutSettings, ClipboardSettings, EmptySearchMode, QuickLinkSettings,
+    SearchAction, SearchQuery, SearchResult, SearchResultType, SearchScope,
 };
 
 use super::{
@@ -21,10 +21,13 @@ impl SearchService {
         app_shortcut: &AppShortcutService,
         connection: &rusqlite::Connection,
         clipboard_settings: &ClipboardSettings,
+        app_shortcut_settings: &AppShortcutSettings,
+        empty_search_mode: EmptySearchMode,
     ) -> AppResult<Vec<SearchResult>> {
         let SearchQuery { query, scope, limit } = query;
         let query = query.trim().to_string();
         let limit = (*limit).min(50);
+        let is_empty = query.is_empty();
 
         let now = Utc::now();
         let mut results: Vec<SearchResult> = Vec::new();
@@ -54,10 +57,10 @@ impl SearchService {
                     let score = compute_score(
                         match_score,
                         item.use_count,
-                        item.updated_at,
                         item.last_used_at,
                         0,
                         now,
+                        empty_search_mode,
                     );
 
                     results.push(SearchResult {
@@ -108,10 +111,10 @@ impl SearchService {
                 let score = compute_score(
                     match_score,
                     item.open_count,
-                    item.updated_at,
                     item.last_opened_at,
                     item.sort_weight,
                     now,
+                    empty_search_mode,
                 );
 
                 results.push(SearchResult {
@@ -128,10 +131,12 @@ impl SearchService {
         }
 
         // --- App Shortcuts ---
-        if search_all(scope) || scope == &SearchScope::AppShortcut {
+        if app_shortcut_settings.enabled
+            && (search_all(scope) || scope == &SearchScope::AppShortcut)
+        {
             let items = app_shortcut.list(
                 connection,
-                if query.is_empty() { None } else { Some(&query) },
+                if is_empty { None } else { Some(&query) },
                 None,
                 true,
                 limit * 2,
@@ -139,7 +144,7 @@ impl SearchService {
             )?;
 
             for item in items {
-                let match_score = if query.is_empty() {
+                let match_score = if is_empty {
                     0.0
                 } else {
                     score_match(
@@ -154,10 +159,10 @@ impl SearchService {
                 let score = compute_score(
                     match_score,
                     item.launch_count,
-                    item.updated_at,
                     item.last_launched_at,
                     item.sort_weight,
                     now,
+                    empty_search_mode,
                 );
 
                 results.push(SearchResult {
@@ -200,6 +205,7 @@ impl SearchService {
         quick_link: &QuickLinkService,
         app_shortcut: &AppShortcutService,
         connection: &rusqlite::Connection,
+        quick_link_settings: &QuickLinkSettings,
     ) -> AppResult<()> {
         match result.action {
             SearchAction::CopyClipboard => {
@@ -213,7 +219,7 @@ impl SearchService {
                 debug!(id = %result.id, "executed clipboard copy via search");
             }
             SearchAction::OpenUrl => {
-                quick_link.open(connection, &result.id)?;
+                quick_link.open(connection, &result.id, quick_link_settings)?;
                 debug!(id = %result.id, "executed quick link open via search");
             }
             SearchAction::LaunchApp => {
@@ -294,33 +300,54 @@ fn score_match(
 fn compute_score(
     match_score: f64,
     use_count: u32,
-    _updated_at: DateTime<Utc>,
     last_used_at: Option<DateTime<Utc>>,
     sort_weight: i32,
     now: DateTime<Utc>,
+    empty_mode: EmptySearchMode,
 ) -> f64 {
     let mut score = match_score;
 
-    // Usage frequency boost
     let usage_boost = ((use_count as f64 + 1.0).log10()).min(3.0);
-    score += usage_boost * 3.0;
-
-    // Recency boost (higher for more recently used items)
-    if let Some(last_used) = last_used_at {
+    let recency_boost = if let Some(last_used) = last_used_at {
         let days_since = (now - last_used).num_hours() as f64 / 24.0;
-        let recency_boost = (1.0 - (days_since / 30.0).min(1.0)) * 5.0;
-        score += recency_boost;
+        (1.0 - (days_since / 30.0).min(1.0)) * 5.0
     } else {
-        score += 0.5; // Minor boost for never-used items
-    }
-
-    // Manual sort weight boost
+        0.5
+    };
     let weight_boost = (sort_weight as f64).max(0.0) / 100.0;
-    score += weight_boost;
 
-    // Empty query: use recency/usage as primary signal
-    if match_score == 0.0 && use_count > 0 {
-        score += 10.0; // Base presence score for empty query
+    if match_score == 0.0 {
+        // Empty query: rank according to user preference
+        match empty_mode {
+            EmptySearchMode::Recent => {
+                score += recency_boost * 2.0;
+                score += usage_boost * 2.0;
+                score += weight_boost;
+                if use_count > 0 {
+                    score += 10.0;
+                }
+            }
+            EmptySearchMode::Frequent => {
+                score += usage_boost * 5.0;
+                score += recency_boost;
+                score += weight_boost;
+                if use_count > 0 {
+                    score += 10.0;
+                }
+            }
+            EmptySearchMode::ConfigOrder => {
+                score += weight_boost * 50.0; // sort_weight dominates
+                score += usage_boost;
+                score += recency_boost * 0.5;
+                if use_count > 0 {
+                    score += 2.0;
+                }
+            }
+        }
+    } else {
+        score += usage_boost * 3.0;
+        score += recency_boost;
+        score += weight_boost;
     }
 
     score
@@ -388,16 +415,14 @@ mod tests {
     fn compute_score_boosts_usage_and_recency() {
         let now = Utc::now();
         let recent = now - chrono::Duration::hours(1);
-        let score = compute_score(50.0, 10, now, Some(recent), 5, now);
-        // match_score(50) + usage_boost(3*log10(11)) + recency + weight > 50
+        let score = compute_score(50.0, 10, Some(recent), 5, now, EmptySearchMode::Recent);
         assert!(score > 50.0);
     }
 
     #[test]
     fn empty_query_still_gets_base_score_for_frequent_items() {
         let now = Utc::now();
-        let score = compute_score(0.0, 50, now, Some(now), 0, now);
-        // base(10) + usage + recency + weight > 10
+        let score = compute_score(0.0, 50, Some(now), 0, now, EmptySearchMode::Recent);
         assert!(score > 10.0);
     }
 }

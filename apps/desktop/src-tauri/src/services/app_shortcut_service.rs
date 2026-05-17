@@ -257,24 +257,35 @@ impl AppShortcutService {
             ));
         }
 
-        match self
+        let mut metadata = match self
             .metadata_reader
             .read_metadata(app_path, app_identifier)
         {
-            Ok(metadata) => Ok(metadata),
+            Ok(metadata) => metadata,
             Err(error) => {
                 warn!(%error, ?app_path, ?app_identifier, "metadata read failed, returning partial data");
                 // Failure is non-blocking - return whatever we can
-                Ok(AppMetadata {
+                AppMetadata {
                     name: app_path
                         .and_then(|p| std::path::Path::new(p).file_stem())
                         .and_then(|s| s.to_str())
                         .map(|s| s.to_string()),
                     bundle_identifier: app_identifier.map(|s| s.to_string()),
                     icon_path: app_path.map(|s| s.to_string()),
-                })
+                }
+            }
+        };
+
+        // Try to extract and cache the icon as a proper image file (e.g. from .exe)
+        if let Some(ref p) = metadata.icon_path.clone() {
+            if let Ok(cache_dir) = omni_storage::icon_cache_dir() {
+                if let Some(cached) = omni_platform::cache_app_icon(p, &cache_dir) {
+                    metadata.icon_path = Some(cached);
+                }
             }
         }
+
+        Ok(metadata)
     }
 
     pub fn export_all(&self, connection: &Connection) -> AppResult<Vec<AppShortcutExportItem>> {

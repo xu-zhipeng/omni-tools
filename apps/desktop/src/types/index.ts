@@ -144,7 +144,6 @@ export interface ClipboardSettings {
   max_text_length: number;
   sensitive_keywords: string[];
   ignored_apps: string[];
-  auto_paste: boolean;
 }
 
 export interface QuickLinkSettings {
@@ -154,13 +153,10 @@ export interface QuickLinkSettings {
 export interface AppShortcutSettings {
   enabled: boolean;
   auto_read_icon: boolean;
-  validate_path_on_save: boolean;
 }
 
 export interface SearchSettings {
   default_scope: SearchScope;
-  remember_last_scope: boolean;
-  clear_query_on_close: boolean;
   empty_search_mode: EmptySearchMode;
 }
 

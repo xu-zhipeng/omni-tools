@@ -17,9 +17,10 @@ tracing-subscriber.workspace = true
 rusqlite.workspace = true
 url.workspace = true
 chrono.workspace = true
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
 omni-core = { path = "../../../crates/omni-core" }
 omni-storage = { path = "../../../crates/omni-storage" }
 omni-platform = { path = "../../../crates/omni-platform" }
 ureq.workspace = true
 tauri-plugin-dialog = "2"
+tauri-plugin-autostart = "2"

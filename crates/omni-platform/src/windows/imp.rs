@@ -636,6 +636,147 @@ impl HotkeyAdapter for WindowsHotkeyAdapter {
 }
 
 // ---------------------------------------------------------------------------
+// 7. App Icon Extractor — 从 exe 提取图标并缓存为 PNG
+// ---------------------------------------------------------------------------
+
+/// Extract application icon from exe file and cache it as PNG.
+/// Returns the cached file path on success, or None on failure.
+pub fn cache_app_icon(app_path: &str, cache_dir: &std::path::Path) -> Option<String> {
+    use std::mem;
+    use std::path::Path;
+    use std::hash::{Hash, Hasher};
+    use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, DestroyIcon, ICONINFO};
+    use windows::Win32::Graphics::Gdi::{
+        GetObjectW, GetDIBits, CreateCompatibleDC, DeleteDC,
+        BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
+    };
+    const SHGFI_ICON: u32 = 0x100;
+
+    let exe_path = Path::new(app_path);
+    if !exe_path.exists() {
+        return None;
+    }
+
+    let path_w = to_wstring(app_path);
+
+    // 1) Get HICON via SHGetFileInfoW
+    let mut shfi: SHFILEINFOW = unsafe { mem::zeroed() };
+    let result = unsafe {
+        SHGetFileInfoW(
+            windows::core::PCWSTR::from_raw(path_w.as_ptr()),
+            windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0),
+            Some(&mut shfi as *mut SHFILEINFOW),
+            mem::size_of::<SHFILEINFOW>() as u32,
+            windows::Win32::UI::Shell::SHGFI_FLAGS(SHGFI_ICON),
+        )
+    };
+    if result == 0 {
+        return None;
+    }
+    let h_icon = shfi.hIcon;
+
+    // 2) Get icon info (color bitmap handle)
+    let mut icon_info = ICONINFO::default();
+    if unsafe { GetIconInfo(h_icon, &mut icon_info).is_err() } {
+        unsafe { let _ = DestroyIcon(h_icon); }
+        return None;
+    }
+
+    let hbm_color = icon_info.hbmColor;
+
+    // 3) Get bitmap dimensions
+    let mut bm = BITMAP::default();
+    unsafe {
+        GetObjectW(
+            hbm_color,  // HBITMAP implements Param<HGDIOBJ>
+            mem::size_of::<BITMAP>() as i32,
+            Some(&mut bm as *mut _ as *mut std::ffi::c_void),
+        );
+    }
+
+    let width = bm.bmWidth;
+    let height = bm.bmHeight;
+    if width <= 0 || height <= 0 {
+        unsafe { let _ = DestroyIcon(h_icon); }
+        return None;
+    }
+
+    // 4) Prepare BITMAPINFO for GetDIBits
+    let mut bmi = BITMAPINFO::default();
+    bmi.bmiHeader.biSize = mem::size_of::<BITMAPINFOHEADER>() as u32;
+    bmi.bmiHeader.biWidth = width;
+    bmi.bmiHeader.biHeight = -height; // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = 0; // BI_RGB
+
+    // 5) Create DC and get pixel data
+    let hdc = unsafe { CreateCompatibleDC(None) };
+    if hdc.is_invalid() {
+        unsafe { let _ = DestroyIcon(h_icon); }
+        return None;
+    }
+
+    let row_size = width * 4;
+    let total_pixels = (row_size * height) as usize;
+    let mut pixels = vec![0u8; total_pixels];
+
+    let got_bits = unsafe {
+        GetDIBits(
+            hdc,
+            hbm_color,
+            0,
+            height as u32,
+            Some(pixels.as_mut_ptr() as *mut std::ffi::c_void),
+            &mut bmi as *mut BITMAPINFO,
+            DIB_RGB_COLORS,
+        )
+    };
+
+    unsafe { let _ = DeleteDC(hdc); }
+
+    // Cleanup icon resources
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::DeleteObject(hbm_color);
+        let _ = windows::Win32::Graphics::Gdi::DeleteObject(icon_info.hbmMask);
+        let _ = DestroyIcon(h_icon);
+    }
+
+    if got_bits == 0 {
+        return None;
+    }
+
+    // 6) Convert BGRA → RGBA (swap R and B bytes)
+    for chunk in pixels.chunks_exact_mut(4) {
+        chunk.swap(0, 2);
+    }
+
+    // 7) Save as PNG via image crate
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    app_path.hash(&mut hasher);
+    let hash = hasher.finish();
+    let filename = format!("app_icon_{hash:x}.png");
+    let output_path = cache_dir.join(&filename);
+
+    // Reuse existing cache
+    if output_path.exists() {
+        return Some(output_path.to_string_lossy().into_owned());
+    }
+
+    match image::RgbaImage::from_raw(width as u32, height as u32, pixels) {
+        Some(img) => {
+            if img.save(&output_path).is_ok() {
+                Some(output_path.to_string_lossy().into_owned())
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 单元测试
 // ---------------------------------------------------------------------------
 

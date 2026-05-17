@@ -79,9 +79,13 @@ pub fn open_quick_link(
     id: String,
 ) -> Result<QuickLink, String> {
     let connection = lock_connection(&state)?;
+    let settings = state
+        .settings_service
+        .load_or_initialize(&connection, state.platform)
+        .map_err(|e| e.to_string())?;
     state
         .quick_link_service
-        .open(&connection, &id)
+        .open(&connection, &id, &settings.quick_link)
         .map_err(|e| e.to_string())
 }
 

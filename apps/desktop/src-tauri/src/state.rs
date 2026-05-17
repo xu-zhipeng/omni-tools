@@ -37,9 +37,13 @@ impl AppState {
             Box::new(DefaultAppMetadataReader::default()),
         );
 
-        let app_bindings = app_shortcut_service
-            .collect_hotkey_bindings(&connection)
-            .unwrap_or_default();
+        let app_bindings = if settings.app_shortcut.enabled {
+            app_shortcut_service
+                .collect_hotkey_bindings(&connection)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
 
         let mut hotkey_service = HotkeyService::new(DefaultHotkeyAdapter::default());
         hotkey_service.refresh_hotkeys(&settings.hotkeys, &app_bindings)?;
@@ -83,9 +87,12 @@ impl AppState {
             .settings_service
             .update_settings(&connection, settings)?;
 
-        let app_bindings = self
-            .app_shortcut_service
-            .collect_hotkey_bindings(&connection)?;
+        let app_bindings = if saved.app_shortcut.enabled {
+            self.app_shortcut_service
+                .collect_hotkey_bindings(&connection)?
+        } else {
+            Vec::new()
+        };
 
         self.hotkey_service
             .lock()
@@ -113,9 +120,12 @@ impl AppState {
             .settings_service
             .load_or_initialize(&connection, self.platform)?;
 
-        let app_bindings = self
-            .app_shortcut_service
-            .collect_hotkey_bindings(&connection)?;
+        let app_bindings = if settings.app_shortcut.enabled {
+            self.app_shortcut_service
+                .collect_hotkey_bindings(&connection)?
+        } else {
+            Vec::new()
+        };
 
         self.hotkey_service
             .lock()

@@ -7,12 +7,27 @@ import ClipboardPage from '../pages/ClipboardPage';
 import QuickLinkPage from '../pages/QuickLinkPage';
 import AppShortcutPage from '../pages/AppShortcutPage';
 import SettingsPage from '../pages/SettingsPage';
-import { launchAppShortcut } from '../services/api';
+import { launchAppShortcut, getSettings } from '../services/api';
+
+function applyTheme(theme: string) {
+  if (theme === 'system') {
+    document.documentElement.removeAttribute('data-theme');
+  } else {
+    document.documentElement.setAttribute('data-theme', theme);
+  }
+}
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('search');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [searchKey, setSearchKey] = useState(0);
+
+  // Apply theme on mount
+  useEffect(() => {
+    getSettings()
+      .then((s) => applyTheme(s.theme))
+      .catch(() => {});
+  }, []);
 
   // Listen for hotkey-triggered events from backend
   useEffect(() => {

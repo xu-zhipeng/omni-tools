@@ -145,7 +145,12 @@ impl QuickLinkService {
         repository.list_all()
     }
 
-    pub fn open(&self, connection: &Connection, id: &str) -> AppResult<QuickLink> {
+    pub fn open(
+        &self,
+        connection: &Connection,
+        id: &str,
+        settings: &QuickLinkSettings,
+    ) -> AppResult<QuickLink> {
         let repository = QuickLinkRepository::new(connection);
         let item = repository
             .find_by_id(id)?
@@ -155,6 +160,20 @@ impl QuickLinkService {
 
         repository.record_opened(id, Utc::now())?;
         debug!(id = %id, url = %item.url, "opened quick link");
+
+        // Auto-fetch icon on open if enabled and no icon yet
+        if settings.auto_fetch_icon && item.icon_path.is_none() {
+            if let Ok(Some(icon_path)) = try_fetch_icon(&item.url) {
+                let mut updated = item.clone();
+                updated.icon_path = Some(icon_path);
+                updated.updated_at = Utc::now();
+                let _ = repository.save(&updated);
+                debug!(id = %id, "auto-fetched icon on open");
+                return repository
+                    .find_by_id(id)?
+                    .ok_or_else(|| AppError::not_found("quick link", id));
+            }
+        }
 
         // Re-read to get updated stats
         repository

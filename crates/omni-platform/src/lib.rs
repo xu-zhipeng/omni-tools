@@ -17,6 +17,24 @@ pub fn platform_ready() -> bool {
     true
 }
 
+/// Extract application icon from exe/app and cache as a PNG image file.
+/// Returns the cached file path on success, None on failure or unsupported platform.
+pub fn cache_app_icon(app_path: &str, cache_dir: &std::path::Path) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::cache_app_icon(app_path, cache_dir)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::cache_app_icon(app_path, cache_dir)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (app_path, cache_dir);
+        None
+    }
+}
+
 pub fn start_hotkey_listener(
     registrations: Vec<(String, String)>,
     stop: Arc<AtomicBool>,

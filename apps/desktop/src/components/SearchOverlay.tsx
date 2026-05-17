@@ -53,15 +53,23 @@ async function minimizeWindow() {
 }
 
 export default function SearchOverlay({
-  defaultScope = "all",
+  defaultScope: propScope,
 }: Props) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [defaultScope, setDefaultScope] = useState<SearchScope>(propScope ?? "all");
   const inputRef = useRef<HTMLInputElement>(null);
   const searchTimeout = useRef<ReturnType<typeof setTimeout>>();
+
+  // 加载设置中的默认搜索范围
+  useEffect(() => {
+    getSettings()
+      .then((s) => setDefaultScope(s.search.default_scope))
+      .catch(() => {});
+  }, []);
 
   const doSearch = useCallback(
     async (q: string) => {

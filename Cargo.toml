@@ -25,3 +25,4 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 url = "2"
 directories = "5"
 ureq = "2"
+image = { version = "0.25", default-features = false, features = ["png"] }

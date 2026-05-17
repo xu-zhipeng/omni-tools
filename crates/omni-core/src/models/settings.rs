@@ -107,7 +107,13 @@ pub struct ClipboardSettings {
     pub max_text_length: usize,
     pub sensitive_keywords: Vec<String>,
     pub ignored_apps: Vec<String>,
+    /// 已废弃，始终为 true
+    #[serde(default = "default_true")]
     pub auto_paste: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for ClipboardSettings {
@@ -146,7 +152,6 @@ impl Default for QuickLinkSettings {
 pub struct AppShortcutSettings {
     pub enabled: bool,
     pub auto_read_icon: bool,
-    pub validate_path_on_save: bool,
 }
 
 impl Default for AppShortcutSettings {
@@ -154,7 +159,6 @@ impl Default for AppShortcutSettings {
         Self {
             enabled: true,
             auto_read_icon: true,
-            validate_path_on_save: true,
         }
     }
 }
@@ -162,8 +166,6 @@ impl Default for AppShortcutSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchSettings {
     pub default_scope: SearchScope,
-    pub remember_last_scope: bool,
-    pub clear_query_on_close: bool,
     pub empty_search_mode: EmptySearchMode,
 }
 
@@ -171,8 +173,6 @@ impl Default for SearchSettings {
     fn default() -> Self {
         Self {
             default_scope: SearchScope::All,
-            remember_last_scope: false,
-            clear_query_on_close: true,
             empty_search_mode: EmptySearchMode::Recent,
         }
     }

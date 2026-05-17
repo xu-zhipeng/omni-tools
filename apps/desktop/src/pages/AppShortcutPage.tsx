@@ -1,9 +1,13 @@
 ﻿import { useState, useEffect, useCallback } from 'react';
 import { Search, Terminal, Plus, Pencil, Trash2, Play, Check, FolderOpen } from 'lucide-react';
-import { listAppShortcuts, createAppShortcut, updateAppShortcut, deleteAppShortcut, launchAppShortcut, readAppMetadata } from '../services/api';
+import { convertFileSrc } from '@tauri-apps/api/core';
+import { listAppShortcuts, createAppShortcut, updateAppShortcut, deleteAppShortcut, launchAppShortcut, readAppMetadata, getSettings } from '../services/api';
 import { open } from '@tauri-apps/plugin-dialog';
 import KeybindingRecorder from '../components/KeybindingRecorder';
 import type { AppShortcut, CreateAppShortcutInput, UpdateAppShortcutInput } from '../types';
+
+const IMAGE_EXT_RE = /\.(png|jpg|jpeg|ico|bmp|gif|svg)$/i;
+function hasImageExt(p: string | null | undefined): boolean { return !!p && IMAGE_EXT_RE.test(p); }
 
 interface EditState {
   item?: AppShortcut;
@@ -33,6 +37,7 @@ export default function AppShortcutPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<EditState>(emptyForm);
   const [saving, setSaving] = useState(false);
+  const [autoReadIcon, setAutoReadIcon] = useState(true);
 
   const loadItems = useCallback(async () => {
     setLoading(true);
@@ -48,6 +53,13 @@ export default function AppShortcutPage() {
   }, [query, groupFilter]);
 
   useEffect(() => { loadItems(); }, [loadItems]);
+
+  // 加载自动读取图标设置
+  useEffect(() => {
+    getSettings()
+      .then((s) => setAutoReadIcon(s.app_shortcut.auto_read_icon))
+      .catch(() => {});
+  }, []);
 
   const resetForm = () => { setForm(emptyForm); setEditingId(null); setShowForm(false); };
 
@@ -73,6 +85,8 @@ export default function AppShortcutPage() {
     setSaving(true);
     try {
       const aliases = form.aliases.split(',').map(s => s.trim()).filter(Boolean);
+      let savedId = editingId;
+
       if (editingId) {
         const input: UpdateAppShortcutInput = {
           name: form.name.trim(),
@@ -98,8 +112,21 @@ export default function AppShortcutPage() {
           hotkey: form.hotkey,
           sort_weight: form.sort_weight,
         };
-        await createAppShortcut(input);
+        const created = await createAppShortcut(input);
+        savedId = created.id;
       }
+
+      // 自动读取图标并保存
+      if (autoReadIcon && form.app_path.trim() && savedId) {
+        const meta = await readAppMetadata(
+          form.app_path.trim(),
+          form.app_identifier.trim() || undefined,
+        ).catch(() => null);
+        if (meta?.icon_path) {
+          await updateAppShortcut(savedId, { icon_path: meta.icon_path });
+        }
+      }
+
       resetForm();
       await loadItems();
     } catch (e: any) {
@@ -208,8 +235,12 @@ export default function AppShortcutPage() {
             key={item.id}
             className="group flex items-start gap-3 px-6 py-3 hover:bg-card-hover transition-colors border-b border-border/50"
           >
-            <div className="w-8 h-8 rounded-lg bg-success/10 flex items-center justify-center shrink-0 mt-0.5">
-              <Terminal className="w-4 h-4 text-success" />
+            <div className="w-8 h-8 rounded-lg bg-success/10 flex items-center justify-center shrink-0 mt-0.5 overflow-hidden">
+              {item.icon_path && hasImageExt(item.icon_path) ? (
+                <img src={convertFileSrc(item.icon_path)} alt="" className="w-5 h-5 object-contain" />
+              ) : (
+                <Terminal className="w-4 h-4 text-success" />
+              )}
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2">

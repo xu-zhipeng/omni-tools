@@ -2,6 +2,7 @@
 import { RotateCcw, Monitor, Sun, Moon, Download, Upload } from 'lucide-react';
 import { getSettings, updateSettings, resetSettings, exportShortcuts, previewImport, importShortcuts, writeTextFile, readTextFile } from '../services/api';
 import { save, open } from '@tauri-apps/plugin-dialog';
+import { enable, disable } from '@tauri-apps/plugin-autostart';
 import KeybindingRecorder from '../components/KeybindingRecorder';
 import ImportPreviewDialog from '../components/ImportPreviewDialog';
 import type { AppSettings, ThemeMode, AppLanguage, SearchScope, EmptySearchMode, ImportPreview } from '../types';
@@ -23,6 +24,26 @@ export default function SettingsPage() {
       .catch(e => setError(typeof e === 'string' ? e : e?.message || '加载设置失败'))
       .finally(() => setLoading(false));
   }, []);
+
+  // 主题变化即时应用
+  useEffect(() => {
+    if (!settings) return;
+    if (settings.theme === 'system') {
+      document.documentElement.removeAttribute('data-theme');
+    } else {
+      document.documentElement.setAttribute('data-theme', settings.theme);
+    }
+  }, [settings?.theme]);
+
+  // 开机自启同步
+  useEffect(() => {
+    if (!settings) return;
+    if (settings.launch_at_login) {
+      enable().catch(() => {});
+    } else {
+      disable().catch(() => {});
+    }
+  }, [settings?.launch_at_login]);
 
   const update = async (patch: Partial<AppSettings>) => {
     const current = settings;
@@ -297,15 +318,6 @@ export default function SettingsPage() {
               className="w-24 px-3 py-1.5 bg-card border border-border rounded-lg text-sm outline-none focus:border-primary text-right"
             />
           </div>
-          <label className="flex items-center justify-between">
-            <span className="text-sm">自动粘贴</span>
-            <input
-              type="checkbox"
-              checked={settings.clipboard.auto_paste}
-              onChange={e => updateNested('clipboard', { auto_paste: e.target.checked })}
-              className="rounded"
-            />
-          </label>
         </Section>
 
         {/* Quick Link */}
@@ -341,15 +353,6 @@ export default function SettingsPage() {
               className="rounded"
             />
           </label>
-          <label className="flex items-center justify-between">
-            <span className="text-sm">保存时验证路径</span>
-            <input
-              type="checkbox"
-              checked={settings.app_shortcut.validate_path_on_save}
-              onChange={e => updateNested('app_shortcut', { validate_path_on_save: e.target.checked })}
-              className="rounded"
-            />
-          </label>
         </Section>
 
         {/* Search */}
@@ -372,24 +375,6 @@ export default function SettingsPage() {
               ))}
             </div>
           </div>
-          <label className="flex items-center justify-between">
-            <span className="text-sm">记住上次搜索范围</span>
-            <input
-              type="checkbox"
-              checked={settings.search.remember_last_scope}
-              onChange={e => updateNested('search', { remember_last_scope: e.target.checked })}
-              className="rounded"
-            />
-          </label>
-          <label className="flex items-center justify-between">
-            <span className="text-sm">关闭时清除搜索内容</span>
-            <input
-              type="checkbox"
-              checked={settings.search.clear_query_on_close}
-              onChange={e => updateNested('search', { clear_query_on_close: e.target.checked })}
-              className="rounded"
-            />
-          </label>
           <div className="flex items-center justify-between">
             <span className="text-sm">空搜索时展示</span>
             <div className="flex gap-1">

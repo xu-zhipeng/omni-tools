@@ -308,10 +308,25 @@ impl AppMetadataReader for MacOsAppMetadataReader {
                 .or_else(|| bundle_identifier.clone())
         });
 
+        // kMDItemIconFile 返回的是相对路径（如 "AppIcon.icns"），需拼接为完整路径
+        let md_icon_full = md_icon.and_then(|icon| {
+            if icon.starts_with('/') {
+                Some(icon)
+            } else {
+                normalized_path.as_ref().map(|base| {
+                    Path::new(base)
+                        .join("Contents/Resources")
+                        .join(&icon)
+                        .to_string_lossy()
+                        .into_owned()
+                })
+            }
+        });
+
         Ok(AppMetadata {
             name,
             bundle_identifier: md_id.or(bundle_identifier),
-            icon_path: md_icon.or(normalized_path),
+            icon_path: md_icon_full.or(normalized_path),
         })
     }
 }
@@ -352,6 +367,75 @@ fn read_mdls_metadata(app_path: &str) -> Option<(Option<String>, Option<String>,
 
     let has_any = name.is_some() || bundle_id.is_some() || icon_file.is_some();
     if has_any { Some((name, bundle_id, icon_file)) } else { None }
+}
+
+/// 使用系统 `sips` 命令将 .icns 图标转为 .png 并缓存到 cache_dir。
+/// icon_path 是 .icns 文件的完整路径，或 .app bundle 路径。
+pub fn cache_app_icon(icon_path: &str, cache_dir: &std::path::Path) -> Option<String> {
+    use std::path::Path;
+    use std::hash::{Hash, Hasher};
+    use std::collections::hash_map::DefaultHasher;
+
+    let path = Path::new(icon_path);
+
+    // 情况1：直接指向 .icns 文件
+    if path.extension().map(|e| e == "icns").unwrap_or(false) && path.exists() {
+        return convert_icns_to_png(path, icon_path, cache_dir);
+    }
+
+    // 情况2：指向 .app bundle，遍历 Contents/Resources 找 .icns
+    if icon_path.ends_with(".app") && path.exists() {
+        let resources = path.join("Contents/Resources");
+        if resources.exists() {
+            if let Ok(entries) = std::fs::read_dir(&resources) {
+                let mut hasher = DefaultHasher::new();
+                icon_path.hash(&mut hasher);
+                let cache_key = hasher.finish();
+
+                for entry in entries.flatten() {
+                    let entry_path = entry.path();
+                    if entry_path.extension().map(|e| e == "icns").unwrap_or(false) {
+                        let result = convert_icns_to_png_with_hash(&entry_path, &cache_dir, cache_key);
+                        if result.is_some() {
+                            return result;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn convert_icns_to_png(icns_path: &Path, key: &str, cache_dir: &Path) -> Option<String> {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    convert_icns_to_png_with_hash(icns_path, cache_dir, hasher.finish())
+}
+
+fn convert_icns_to_png_with_hash(icns_path: &Path, cache_dir: &Path, hash: u64) -> Option<String> {
+    let filename = format!("app_icon_{hash:x}.png");
+    let output_path = cache_dir.join(&filename);
+
+    if output_path.exists() {
+        return Some(output_path.to_string_lossy().into_owned());
+    }
+
+    let status = std::process::Command::new("sips")
+        .args(["-s", "format", "png"])
+        .arg(icns_path.to_str()?)
+        .args(["--out", output_path.to_str()?])
+        .status()
+        .ok()?;
+
+    if status.success() {
+        Some(output_path.to_string_lossy().into_owned())
+    } else {
+        None
+    }
 }
 
 /// 解析 mdls 输出中的值（去掉引号、null 等）。

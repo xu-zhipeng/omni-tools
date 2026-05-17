@@ -48,6 +48,8 @@ pub fn search_all(
         &state.app_shortcut_service,
         &connection,
         &settings.clipboard,
+        &settings.app_shortcut,
+        settings.search.empty_search_mode,
     )
     .map_err(|e| e.to_string())
 }
@@ -89,13 +91,19 @@ pub fn execute_search_result(
         source_order: 0,
     };
 
+    let settings = state
+        .settings_service
+        .load_or_initialize(&connection, state.platform)
+        .map_err(|e| e.to_string())?;
+
     SearchService::execute(
         &result,
-        auto_paste.unwrap_or(false),
+        auto_paste.unwrap_or(true), // auto_paste 默认开启
         &state.clipboard_service,
         &state.quick_link_service,
         &state.app_shortcut_service,
         &connection,
+        &settings.quick_link,
     )
     .map_err(|e| e.to_string())
 }

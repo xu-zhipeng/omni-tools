@@ -1,7 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Search, Globe, Plus, Pencil, Trash2, ExternalLink, Image, X, Check } from 'lucide-react';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import { listQuickLinks, createQuickLink, updateQuickLink, deleteQuickLink, openQuickLink, fetchQuickLinkIcon } from '../services/api';
 import type { QuickLink, CreateQuickLinkInput, UpdateQuickLinkInput } from '../types';
+
+const IMAGE_EXT_RE = /\.(png|jpg|jpeg|ico|bmp|gif|svg)$/i;
+function hasImageExt(p: string | null | undefined): boolean { return !!p && IMAGE_EXT_RE.test(p); }
 
 interface EditState {
   item?: QuickLink;
@@ -170,8 +174,8 @@ export default function QuickLinkPage() {
             className="group flex items-start gap-3 px-6 py-3 hover:bg-card-hover transition-colors border-b border-border/50"
           >
             <div className="w-8 h-8 rounded-lg bg-primary-soft flex items-center justify-center shrink-0 mt-0.5 overflow-hidden">
-              {item.icon_path ? (
-                <img src={`asset://localhost/${item.icon_path}`} alt="" className="w-5 h-5 object-contain" />
+              {item.icon_path && hasImageExt(item.icon_path) ? (
+                <img src={convertFileSrc(item.icon_path)} alt="" className="w-5 h-5 object-contain" />
               ) : (
                 <Globe className="w-4 h-4 text-primary" />
               )}
