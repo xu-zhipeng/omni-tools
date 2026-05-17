@@ -128,14 +128,27 @@ export default function SearchOverlay({
     }
   };
 
-  const executeSelected = async () => {
-    const item = flatResults[selectedIndex];
+  const executeClipboardPaste = async (item: SearchResult) => {
     if (!item) return;
     try {
-      await executeSearchResult(item.id, item.result_type, false);
+      if (item.result_type === "clipboard") {
+        // 剪切板项：先隐藏窗口让焦点回到上一个应用，再执行粘贴
+        await getCurrentWindow().hide();
+        await new Promise((r) => setTimeout(r, 80));
+        await executeSearchResult(item.id, item.result_type, true);
+      } else {
+        // 非剪切板项：正常执行
+        await executeSearchResult(item.id, item.result_type, false);
+      }
     } catch (e: any) {
       setError(typeof e === "string" ? e : e?.message || "执行失败");
     }
+  };
+
+  const executeSelected = async () => {
+    const item = flatResults[selectedIndex];
+    if (!item) return;
+    await executeClipboardPaste(item);
   };
 
   // Group results by type, clipboard always last
@@ -211,14 +224,13 @@ export default function SearchOverlay({
                         ? "bg-primary text-white border border-transparent"
                         : "hover:bg-card-hover border border-transparent"
                     }`}
-                    onClick={async () => {
-                      try {
-                        await executeSearchResult(
-                          item.id,
-                          item.result_type,
-                          false,
-                        );
-                      } catch {}
+                    onClick={() => {
+                      executeClipboardPaste(item);
+                    }}
+                    onDoubleClick={() => {
+                      if (item.result_type === "clipboard") {
+                        executeClipboardPaste(item);
+                      }
                     }}
                     onMouseEnter={() => setSelectedIndex(idx)}
                   >

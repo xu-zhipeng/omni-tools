@@ -12,6 +12,7 @@ import {
   setClipboardPaused,
 } from '../services/api';
 import type { ClipboardItem } from '../types';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export default function ClipboardPage() {
   const [items, setItems] = useState<ClipboardItem[]>([]);
@@ -54,6 +55,9 @@ export default function ClipboardPage() {
 
   const handleDoubleClick = async (id: string) => {
     try {
+      // 最小化窗口让焦点回到上一个应用，再执行粘贴
+      await getCurrentWindow().minimize();
+      await new Promise((r) => setTimeout(r, 80));
       await copyClipboardItem(id, true);
       await loadItems();
     } catch {}
