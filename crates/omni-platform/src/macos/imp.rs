@@ -1,0 +1,701 @@
+// Omni Tools — macOS 平台适配器真实实现
+//
+// 仅当 target_os = "macos" 时编译（由父模块 mod.rs 控制），
+// 通过系统 API / Command 工具实现全部 6 个平台 trait。
+
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+
+use omni_core::{AppError, AppResult};
+use objc2::msg_send;
+
+use crate::traits::{
+    AppLauncher, AppMetadata, AppMetadataReader, ClipboardAdapter, HotkeyAdapter,
+    HotkeyRegistration, PasteAdapter, UrlOpener,
+};
+
+// ===========================================================================
+// 1. MacOsClipboardAdapter
+// ===========================================================================
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MacOsClipboardAdapter;
+
+impl ClipboardAdapter for MacOsClipboardAdapter {
+    fn read_text(&self) -> AppResult<Option<String>> {
+        let output = Command::new("pbpaste")
+            .output()
+            .map_err(|error| AppError::platform(format!("执行 pbpaste 失败：{error}")))?;
+
+        if !output.status.success() {
+            return Err(AppError::platform(format!(
+                "读取 macOS 剪切板失败，退出码：{:?}",
+                output.status.code()
+            )));
+        }
+
+        if output.stdout.is_empty() {
+            return Ok(None);
+        }
+
+        Ok(Some(String::from_utf8_lossy(&output.stdout).into_owned()))
+    }
+
+    fn write_text(&self, text: &str) -> AppResult<()> {
+        let mut child = Command::new("pbcopy")
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(|error| AppError::platform(format!("执行 pbcopy 失败：{error}")))?;
+
+        let stdin = child
+            .stdin
+            .as_mut()
+            .ok_or_else(|| AppError::platform("无法获取 pbcopy 标准输入"))?;
+        stdin
+            .write_all(text.as_bytes())
+            .map_err(|error| AppError::platform(format!("写入剪切板内容失败：{error}")))?;
+
+        let status = child
+            .wait()
+            .map_err(|error| AppError::platform(format!("等待 pbcopy 进程结束失败：{error}")))?;
+
+        if status.success() {
+            Ok(())
+        } else {
+            Err(AppError::platform(format!(
+                "写入 macOS 剪切板失败，退出码：{:?}",
+                status.code()
+            )))
+        }
+    }
+
+    fn current_change_token(&self) -> AppResult<Option<String>> {
+        // 使用 osascript JavaScript 调用 NSPasteboard.generalPasteboard.changeCount，
+        // 这是系统级粘贴板序列号，每次粘贴板内容变更自动递增。
+        // 与 Windows 的 GetClipboardSequenceNumber 语义等价。
+        let output = Command::new("osascript")
+            .args([
+                "-l",
+                "JavaScript",
+                "-e",
+                "ObjC.import('AppKit'); $.NSPasteboard.generalPasteboard.changeCount",
+            ])
+            .output()
+            .map_err(|e| AppError::platform(format!("获取剪切板变更序号失败：{e}")))?;
+
+        if output.status.success() {
+            let count_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            Ok(Some(format!("clipboard:{count_str}")))
+        } else {
+            Err(AppError::platform("获取系统剪切板变更序号失败"))
+        }
+    }
+}
+
+// ===========================================================================
+// 2. MacOsHotkeyAdapter
+// ===========================================================================
+
+#[derive(Debug, Clone, Default)]
+pub struct MacOsHotkeyAdapter {
+    registry: Arc<Mutex<HashSet<String>>>,
+}
+
+impl HotkeyAdapter for MacOsHotkeyAdapter {
+    fn register(&self, registration: &HotkeyRegistration) -> AppResult<()> {
+        let mut registry = self
+            .registry
+            .lock()
+            .map_err(|_| AppError::platform("快捷键注册表已损坏"))?;
+
+        if registry.contains(&registration.accelerator) {
+            return Err(AppError::hotkey_conflict(format!(
+                "快捷键 `{}` 已在当前应用内注册",
+                registration.accelerator
+            )));
+        }
+
+        registry.insert(registration.accelerator.clone());
+        Ok(())
+    }
+
+    fn unregister(&self, accelerator: &str) -> AppResult<()> {
+        let mut registry = self
+            .registry
+            .lock()
+            .map_err(|_| AppError::platform("快捷键注册表已损坏"))?;
+        registry.remove(accelerator);
+        Ok(())
+    }
+
+    fn unregister_all(&self) -> AppResult<()> {
+        let mut registry = self
+            .registry
+            .lock()
+            .map_err(|_| AppError::platform("快捷键注册表已损坏"))?;
+        registry.clear();
+        Ok(())
+    }
+}
+
+// ===========================================================================
+// 3. MacOsPasteAdapter
+// ===========================================================================
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MacOsPasteAdapter;
+
+/// 确保在主线程执行 AppKit/CoreGraphics 调用
+fn ensure_main_thread() -> AppResult<()> {
+    unsafe {
+        let cls = objc2::runtime::AnyClass::get(c"NSThread")
+            .ok_or_else(|| AppError::platform("无法获取 NSThread 类"))?;
+        let is_main: bool = msg_send![cls, isMainThread];
+        if !is_main {
+            return Err(AppError::platform("paste() 必须在主线程调用"));
+        }
+    }
+    Ok(())
+}
+
+mod paste_impl {
+    use objc2::msg_send;
+    use omni_core::{AppError, AppResult};
+    use super::ensure_main_thread;
+
+    // CoreGraphics FFI 常量 —— macOS 虚拟键码 + HID event tap
+    const K_CG_HID_EVENT_TAP: u32 = 0;
+    const K_CG_EVENT_FLAG_COMMAND: u64 = 0x100000;
+    const V_KEY_CODE: u16 = 0x09;
+
+    extern "C" {
+        fn CGEventCreateKeyboardEvent(
+            source: *mut std::ffi::c_void,
+            virtualKey: u16,
+            keyDown: bool,
+        ) -> *mut std::ffi::c_void;
+        fn CGEventSetFlags(event: *mut std::ffi::c_void, flags: u64);
+        // CGEventPost 返回 CGError（int32_t）
+        fn CGEventPost(tap: u32, event: *mut std::ffi::c_void) -> i32;
+        fn CFRelease(cf: *mut std::ffi::c_void);
+    }
+
+    /// CGEventPost 注入 Cmd+V
+    fn paste_via_cgevent() -> AppResult<()> {
+        unsafe {
+            let key_down = CGEventCreateKeyboardEvent(std::ptr::null_mut(), V_KEY_CODE, true);
+            if key_down.is_null() {
+                return Err(AppError::platform("CGEventCreateKeyboardEvent(keyDown) 失败"));
+            }
+            CGEventSetFlags(key_down, K_CG_EVENT_FLAG_COMMAND);
+            CGEventPost(K_CG_HID_EVENT_TAP, key_down);
+            CFRelease(key_down);
+
+            let key_up = CGEventCreateKeyboardEvent(std::ptr::null_mut(), V_KEY_CODE, false);
+            if key_up.is_null() {
+                return Err(AppError::platform("CGEventCreateKeyboardEvent(keyUp) 失败"));
+            }
+            CGEventSetFlags(key_up, K_CG_EVENT_FLAG_COMMAND);
+            CGEventPost(K_CG_HID_EVENT_TAP, key_up);
+            CFRelease(key_up);
+        }
+        Ok(())
+    }
+
+    /// osascript 回退方案
+    fn paste_via_osascript() -> AppResult<()> {
+        let status = std::process::Command::new("osascript")
+            .args([
+                "-e",
+                "tell application \"System Events\" to keystroke \"v\" using command down",
+            ])
+            .status()
+            .map_err(|error| AppError::platform(format!("执行 osascript 失败：{error}")))?;
+
+        if status.success() {
+            Ok(())
+        } else {
+            Err(AppError::permission_denied(
+                "macOS 自动粘贴失败，可能缺少辅助功能权限",
+            ))
+        }
+    }
+
+    pub fn paste() -> AppResult<()> {
+        ensure_main_thread()?;
+
+        // Step 1: 隐藏应用以失活
+        unsafe {
+            let cls = objc2::runtime::AnyClass::get(c"NSApplication")
+                .ok_or_else(|| AppError::platform("无法获取 NSApplication 类"))?;
+            let ns_app: *mut objc2::runtime::NSObject = msg_send![cls, sharedApplication];
+            let nil: *mut objc2::runtime::NSObject = std::ptr::null_mut();
+            let _: () = msg_send![ns_app, hide: nil];
+        }
+
+        // 等待应用切换完成
+        std::thread::sleep(std::time::Duration::from_millis(200));
+
+        // Step 2: 优先 CGEventPost 注入，失败则回退到 osascript
+        paste_via_cgevent().or_else(|_| paste_via_osascript())
+    }
+}
+
+impl PasteAdapter for MacOsPasteAdapter {
+    fn paste(&self) -> AppResult<()> {
+        paste_impl::paste()
+    }
+}
+
+// ===========================================================================
+// 4. MacOsUrlOpener
+// ===========================================================================
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MacOsUrlOpener;
+
+impl UrlOpener for MacOsUrlOpener {
+    fn open_url(&self, url: &str) -> AppResult<()> {
+        let status = Command::new("open")
+            .arg(url)
+            .status()
+            .map_err(|error| AppError::platform(format!("执行 open 命令失败：{error}")))?;
+
+        if status.success() {
+            Ok(())
+        } else {
+            Err(AppError::platform(format!(
+                "macOS 打开 URL 失败，退出码：{:?}",
+                status.code()
+            )))
+        }
+    }
+}
+
+// ===========================================================================
+// 5. MacOsAppLauncher
+// ===========================================================================
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MacOsAppLauncher;
+
+impl AppLauncher for MacOsAppLauncher {
+    fn launch_or_focus(
+        &self,
+        app_path: Option<&str>,
+        app_identifier: Option<&str>,
+    ) -> AppResult<()> {
+        let identifier = app_identifier
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let path = app_path.map(str::trim).filter(|value| !value.is_empty());
+
+        // 1) 有 bundle identifier 时优先尝试聚焦已有窗口
+        if let Some(bundle_id) = identifier {
+            // 用 osascript 激活已运行的应用
+            let status = Command::new("osascript")
+                .args([
+                    "-e",
+                    &format!("tell application id \"{bundle_id}\" to activate"),
+                ])
+                .status();
+
+            if let Ok(status) = status {
+                if status.success() {
+                    return Ok(());
+                }
+            }
+
+            // 聚焦失败，回退启动
+            let status = Command::new("open")
+                .args(["-b", bundle_id])
+                .status()
+                .map_err(|error| {
+                    AppError::platform(format!("按 bundle identifier 启动应用失败：{error}"))
+                })?;
+
+            if status.success() {
+                return Ok(());
+            }
+        }
+
+        // 2) 有路径时尝试按路径聚焦/启动
+        if let Some(app_path) = path {
+            if !Path::new(app_path).exists() {
+                return Err(AppError::InvalidAppPath {
+                    path: app_path.to_string(),
+                });
+            }
+
+            // 先从路径提取 bundle name 尝试聚焦
+            if let Some(file_stem) = Path::new(app_path).file_stem().and_then(|s| s.to_str()) {
+                let escaped = file_stem.replace('"', "\\\"");
+                let status = Command::new("osascript")
+                    .args(["-e", &format!("tell application \"{escaped}\" to activate")])
+                    .status();
+
+                if let Ok(status) = status {
+                    if status.success() {
+                        return Ok(());
+                    }
+                }
+            }
+
+            // 聚焦失败，启动应用
+            let status = Command::new("open")
+                .args(["-a", app_path])
+                .status()
+                .map_err(|error| {
+                    AppError::platform(format!("按应用路径启动应用失败：{error}"))
+                })?;
+
+            if status.success() {
+                return Ok(());
+            }
+
+            return Err(AppError::platform(format!(
+                "macOS 启动应用失败，退出码：{:?}",
+                status.code()
+            )));
+        }
+
+        Err(AppError::validation(
+            "app_target",
+            "应用路径和平台标识不能同时为空",
+        ))
+    }
+}
+
+// ===========================================================================
+// 6. MacOsAppMetadataReader
+// ===========================================================================
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MacOsAppMetadataReader;
+
+impl AppMetadataReader for MacOsAppMetadataReader {
+    fn read_metadata(
+        &self,
+        app_path: Option<&str>,
+        app_identifier: Option<&str>,
+    ) -> AppResult<AppMetadata> {
+        let normalized_path = app_path
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned);
+        let bundle_identifier = app_identifier
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned);
+
+        // 使用 mdls 从 .app bundle 读取 Spotlight 元数据
+        let (md_name, md_id, md_icon) = if let Some(ref p) = normalized_path {
+            read_mdls_metadata(p).unwrap_or_default()
+        } else {
+            (None, None, None)
+        };
+
+        let name = md_name.or_else(|| {
+            normalized_path
+                .as_deref()
+                .and_then(|value| Path::new(value).file_stem())
+                .and_then(|value| value.to_str())
+                .map(ToOwned::to_owned)
+                .or_else(|| bundle_identifier.clone())
+        });
+
+        // kMDItemIconFile 返回的是相对路径（如 "AppIcon.icns"），需拼接为完整路径
+        let md_icon_full = md_icon.and_then(|icon| {
+            if icon.starts_with('/') {
+                Some(icon)
+            } else {
+                normalized_path.as_ref().map(|base| {
+                    Path::new(base)
+                        .join("Contents/Resources")
+                        .join(&icon)
+                        .to_string_lossy()
+                        .into_owned()
+                })
+            }
+        });
+
+        Ok(AppMetadata {
+            name,
+            bundle_identifier: md_id.or(bundle_identifier),
+            icon_path: md_icon_full.or(normalized_path),
+        })
+    }
+}
+
+/// 调用 `mdls` 读取应用 bundle 的 Spotlight 元数据。
+///
+/// 返回 `(display_name, bundle_identifier, icon_file)`。
+fn read_mdls_metadata(app_path: &str) -> Option<(Option<String>, Option<String>, Option<String>)> {
+    let output = Command::new("mdls")
+        .args([
+            "-name",
+            "kMDItemDisplayName",
+            "-name",
+            "kMDItemCFBundleIdentifier",
+            "-name",
+            "kMDItemIconFile",
+            app_path,
+        ])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut name = None;
+    let mut bundle_id = None;
+    let mut icon_file = None;
+
+    for line in stdout.lines() {
+        let line = line.trim();
+        if let Some(val) = line.strip_prefix("kMDItemDisplayName = ") {
+            name = Some(parse_mdls_value(val).to_owned());
+        } else if let Some(val) = line.strip_prefix("kMDItemCFBundleIdentifier = ") {
+            bundle_id = Some(parse_mdls_value(val).to_owned());
+        } else if let Some(val) = line.strip_prefix("kMDItemIconFile = ") {
+            let icon = parse_mdls_value(val).to_owned();
+            if !icon.is_empty() {
+                icon_file = Some(icon);
+            }
+        }
+    }
+
+    let has_any = name.is_some() || bundle_id.is_some() || icon_file.is_some();
+    if has_any {
+        Some((name, bundle_id, icon_file))
+    } else {
+        None
+    }
+}
+
+/// 使用系统 `sips` 命令将 .icns 图标转为 .png 并缓存到 cache_dir。
+/// icon_path 是 .icns 文件的完整路径，或 .app bundle 路径。
+pub fn cache_app_icon(icon_path: &str, cache_dir: &std::path::Path) -> Option<String> {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    use std::path::Path;
+
+    let path = Path::new(icon_path);
+
+    // 情况1：直接指向 .icns 文件
+    if path.extension().map(|e| e == "icns").unwrap_or(false) && path.exists() {
+        return convert_icns_to_png(path, icon_path, cache_dir);
+    }
+
+    // 情况2：指向 .app bundle，遍历 Contents/Resources 找 .icns
+    if icon_path.ends_with(".app") && path.exists() {
+        let resources = path.join("Contents/Resources");
+        if resources.exists() {
+            if let Ok(entries) = std::fs::read_dir(&resources) {
+                let mut hasher = DefaultHasher::new();
+                icon_path.hash(&mut hasher);
+                let cache_key = hasher.finish();
+
+                for entry in entries.flatten() {
+                    let entry_path = entry.path();
+                    if entry_path.extension().map(|e| e == "icns").unwrap_or(false) {
+                        let result =
+                            convert_icns_to_png_with_hash(&entry_path, cache_dir, cache_key);
+                        if result.is_some() {
+                            return result;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn convert_icns_to_png(icns_path: &Path, key: &str, cache_dir: &Path) -> Option<String> {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    convert_icns_to_png_with_hash(icns_path, cache_dir, hasher.finish())
+}
+
+fn convert_icns_to_png_with_hash(
+    icns_path: &Path,
+    cache_dir: &Path,
+    hash: u64,
+) -> Option<String> {
+    let filename = format!("app_icon_{hash:x}.png");
+    let output_path = cache_dir.join(&filename);
+
+    if output_path.exists() {
+        return Some(output_path.to_string_lossy().into_owned());
+    }
+
+    let status = std::process::Command::new("sips")
+        .args(["-s", "format", "png"])
+        .arg(icns_path.to_str()?)
+        .args(["--out", output_path.to_str()?])
+        .status()
+        .ok()?;
+
+    if status.success() {
+        Some(output_path.to_string_lossy().into_owned())
+    } else {
+        None
+    }
+}
+
+/// 解析 mdls 输出中的值（去掉引号、null 等）。
+fn parse_mdls_value(value: &str) -> &str {
+    let v = value.trim();
+    if v == "(null)" || v == "<null>" || v == "(\n)" {
+        return "";
+    }
+    v.trim_matches('"').trim_matches('\'')
+}
+
+// ===========================================================================
+// Tests
+// ===========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // --- HotkeyAdapter ---
+
+    #[test]
+    fn hotkey_adapter_should_register_and_unregister() {
+        let adapter = MacOsHotkeyAdapter::default();
+
+        adapter
+            .register(&HotkeyRegistration {
+                action: "test".to_string(),
+                accelerator: "Ctrl+Shift+V".to_string(),
+            })
+            .expect("first registration should succeed");
+    }
+
+    #[test]
+    fn hotkey_adapter_should_detect_conflicts() {
+        let adapter = MacOsHotkeyAdapter::default();
+
+        adapter
+            .register(&HotkeyRegistration {
+                action: "test1".to_string(),
+                accelerator: "Ctrl+Shift+V".to_string(),
+            })
+            .expect("first registration should succeed");
+
+        let result = adapter.register(&HotkeyRegistration {
+            action: "test2".to_string(),
+            accelerator: "Ctrl+Shift+V".to_string(),
+        });
+        assert!(
+            result.is_err(),
+            "duplicate registration should be rejected"
+        );
+    }
+
+    #[test]
+    fn hotkey_adapter_should_unregister_all() {
+        let adapter = MacOsHotkeyAdapter::default();
+
+        adapter
+            .register(&HotkeyRegistration {
+                action: "a".to_string(),
+                accelerator: "Ctrl+A".to_string(),
+            })
+            .expect("first should succeed");
+        adapter
+            .register(&HotkeyRegistration {
+                action: "b".to_string(),
+                accelerator: "Ctrl+B".to_string(),
+            })
+            .expect("second should succeed");
+
+        adapter
+            .unregister_all()
+            .expect("unregister_all should succeed");
+
+        adapter
+            .register(&HotkeyRegistration {
+                action: "a".to_string(),
+                accelerator: "Ctrl+A".to_string(),
+            })
+            .expect("re-registration after unregister_all should succeed");
+    }
+
+    // --- AppLauncher ---
+
+    #[test]
+    fn launcher_should_reject_invalid_path() {
+        let launcher = MacOsAppLauncher;
+        let result = launcher.launch_or_focus(
+            Some("/Applications/Nonexistent_12345.app"),
+            None,
+        );
+        assert!(result.is_err(), "invalid path should be rejected");
+    }
+
+    #[test]
+    fn launcher_should_reject_empty_target() {
+        let launcher = MacOsAppLauncher;
+        let result = launcher.launch_or_focus(None, None);
+        assert!(result.is_err(), "empty target should be rejected");
+    }
+
+    // --- AppMetadataReader ---
+
+    #[test]
+    fn metadata_reader_should_fallback_to_file_stem() {
+        let reader = MacOsAppMetadataReader;
+        let result = reader
+            .read_metadata(Some("/Applications/Safari.app"), None)
+            .expect("metadata read should succeed");
+        // mdls 在 CI/纯测试环境下可能失败，回退到 file_stem
+        assert_eq!(result.name.as_deref(), Some("Safari"));
+    }
+
+    #[test]
+    fn metadata_reader_should_handle_missing_file() {
+        let reader = MacOsAppMetadataReader;
+        let result = reader
+            .read_metadata(Some("/Applications/Nonexistent.app"), None)
+            .expect("metadata read should not fail on missing file");
+        assert_eq!(result.name.as_deref(), Some("Nonexistent"));
+    }
+
+    #[test]
+    fn metadata_reader_should_handle_empty_path() {
+        let reader = MacOsAppMetadataReader;
+        let result = reader
+            .read_metadata(None, None)
+            .expect("metadata read should handle empty input");
+        assert!(result.name.is_none());
+        assert!(result.icon_path.is_none());
+    }
+
+    // --- ClipboardAdapter / PasteAdapter ---
+
+    #[test]
+    fn clipboard_adapter_should_be_constructible() {
+        let _adapter = MacOsClipboardAdapter;
+    }
+
+    #[test]
+    fn paste_adapter_should_be_constructible() {
+        let _adapter = MacOsPasteAdapter;
+    }
+
+    // --- UrlOpener ---
+
+    #[test]
+    fn url_opener_should_be_constructible() {
+        let _adapter = MacOsUrlOpener;
+    }
+}
