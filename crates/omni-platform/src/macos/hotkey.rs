@@ -16,14 +16,17 @@
 //! - AppKit 监听所有键盘事件并在回调中匹配
 
 use std::collections::HashMap;
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use tracing::{info, warn};
 
+use block2::RcBlock;
+use objc2::ClassType;
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
-use objc2::{msg_send, sel};
+use objc2::msg_send;
 use objc2_app_kit::NSEvent;
 
 use crate::traits::HotkeyEvent;
@@ -176,16 +179,15 @@ pub fn start_hotkey_listener(
         let map_ref = Arc::clone(&map);
         let tx_ref = tx.clone();
 
-        let handler = objc2::block::Block::new(move |event: &NSObject| {
-            unsafe {
-                let key_code: u16 = msg_send![event, keyCode];
-                let mod_flags: u64 = msg_send![event, modifierFlags];
-                let filtered = mod_flags & HOTKEY_MODIFIER_MASK;
+        let handler = RcBlock::new(move |event: NonNull<NSEvent>| {
+            let ns_event = unsafe { event.as_ref() };
+            let key_code: u16 = unsafe { msg_send![ns_event, keyCode] };
+            let mod_flags: u64 = unsafe { msg_send![ns_event, modifierFlags] };
+            let filtered = mod_flags & HOTKEY_MODIFIER_MASK;
 
-                if let Some(action) = map_ref.lock().unwrap_or_else(|e| e.into_inner()).get(&(key_code, filtered)) {
-                    if tx_ref.send(HotkeyEvent { action: action.clone() }).is_err() {
-                        warn!("快捷键事件接收端已关闭");
-                    }
+            if let Some(action) = map_ref.lock().unwrap_or_else(|e| e.into_inner()).get(&(key_code, filtered)) {
+                if tx_ref.send(HotkeyEvent { action: action.clone() }).is_err() {
+                    warn!("快捷键事件接收端已关闭");
                 }
             }
         });
