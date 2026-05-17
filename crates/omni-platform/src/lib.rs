@@ -1,4 +1,5 @@
 pub mod linux;
+#[cfg(target_os = "macos")]
 pub mod macos;
 pub mod noop;
 pub mod traits;
