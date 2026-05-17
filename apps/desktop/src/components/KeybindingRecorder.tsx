@@ -1,11 +1,14 @@
 import { useState, useRef, useEffect } from 'react';
-import { X } from 'lucide-react';
+import { X, Play, Square } from 'lucide-react';
+import { setHotkeySuppressed } from '../services/api';
 
 interface Props {
   value: string | null;
   onChange: (value: string | null) => void;
   placeholder?: string;
 }
+
+const MODIFIER_KEYS = ['Control', 'Meta', 'Alt', 'Shift'];
 
 const KEY_MAP: Record<string, string> = {
   'Control': 'Ctrl',
@@ -15,7 +18,6 @@ const KEY_MAP: Record<string, string> = {
   ' ': 'Space',
 };
 
-// Order: modifiers first, then main key
 function formatKeys(e: KeyboardEvent): string {
   const parts: string[] = [];
   if (e.metaKey) parts.push('Command');
@@ -24,10 +26,8 @@ function formatKeys(e: KeyboardEvent): string {
   if (e.shiftKey) parts.push('Shift');
 
   let key = e.key;
-  // Skip modifier-only keys
-  if (['Control', 'Meta', 'Alt', 'Shift'].includes(key)) {
-    if (parts.length === 0) return '';
-    return parts.join('+');
+  if (MODIFIER_KEYS.includes(key)) {
+    return parts.length > 0 ? parts.join('+') : '';
   }
 
   key = KEY_MAP[key] || key;
@@ -37,67 +37,115 @@ function formatKeys(e: KeyboardEvent): string {
   return parts.join('+');
 }
 
-export default function KeybindingRecorder({ value, onChange, placeholder = '点击录制快捷键' }: Props) {
+export default function KeybindingRecorder({
+  value,
+  onChange,
+  placeholder = '点击设置快捷键',
+}: Props) {
   const [recording, setRecording] = useState(false);
   const [tempKeys, setTempKeys] = useState('');
-  const btnRef = useRef<HTMLButtonElement>(null);
+  const capturedKeys = useRef('');
+  const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!recording) return;
+
     const handler = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
 
-      if (e.key === 'Escape') {
-        setRecording(false);
-        setTempKeys('');
-        return;
-      }
-
-      if (e.key === 'Backspace' || e.key === 'Delete') {
-        setTempKeys('');
-        onChange(null);
-        setRecording(false);
-        return;
-      }
-
       const formatted = formatKeys(e);
       if (formatted) {
+        capturedKeys.current = formatted;
         setTempKeys(formatted);
-        // 修饰键（Ctrl/Alt/Shift/Command）单独按下时不停止录制
-        if (['Control', 'Meta', 'Alt', 'Shift'].includes(e.key)) {
-          return;
-        }
-        onChange(formatted);
-        setRecording(false);
       }
     };
 
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [recording, onChange]);
+  }, [recording]);
+
+  // 组件卸载时恢复全局快捷键
+  useEffect(() => {
+    return () => {
+      if (recording) {
+        setHotkeySuppressed(false);
+      }
+    };
+  }, [recording]);
+
+  const handleToggleRecording = () => {
+    if (recording) {
+      // 停止录制 — 恢复全局快捷键
+      setHotkeySuppressed(false);
+      // 保存本次录制的键
+      if (capturedKeys.current) {
+        onChange(capturedKeys.current);
+      }
+      setRecording(false);
+      setTempKeys('');
+      capturedKeys.current = '';
+    } else {
+      // 开始录制 — 抑制全局快捷键
+      setHotkeySuppressed(true);
+      setRecording(true);
+      setTempKeys('');
+      capturedKeys.current = '';
+    }
+  };
+
+  const handleClear = () => {
+    onChange(null);
+    setTempKeys('');
+    capturedKeys.current = '';
+  };
+
+  const displayText = recording
+    ? tempKeys || '按下快捷键组合...'
+    : value || placeholder;
 
   return (
     <div className="flex items-center gap-2">
-      <button
-        ref={btnRef}
-        type="button"
-        onClick={() => { setRecording(true); setTempKeys(''); }}
-        className={`flex-1 px-3 py-2 text-sm rounded-lg border transition-colors text-left ${
+      <div
+        ref={containerRef}
+        onClick={recording ? undefined : handleToggleRecording}
+        className={`relative flex-1 px-3 py-2 text-sm rounded-lg border transition-colors cursor-pointer ${
           recording
-            ? 'border-primary bg-primary-soft text-foreground animate-pulse'
+            ? 'border-primary bg-primary-soft text-foreground'
             : value
               ? 'border-border bg-card text-foreground'
-              : 'border-border bg-card text-muted'
+              : 'border-border bg-card text-muted hover:border-primary'
         }`}
       >
-        {recording ? '按下快捷键组合...' : value || placeholder}
-      </button>
-      {value && (
+        <span className="pr-8">{displayText}</span>
+
         <button
           type="button"
-          onClick={() => onChange(null)}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleToggleRecording();
+          }}
+          className={`absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded transition-colors ${
+            recording
+              ? 'text-danger hover:text-red-400'
+              : 'text-muted hover:text-foreground'
+          }`}
+          title={recording ? '结束录制' : '录制快捷键'}
+        >
+          {recording ? (
+            <Square className="w-3.5 h-3.5" fill="currentColor" />
+          ) : (
+            <Play className="w-3.5 h-3.5" fill="currentColor" />
+          )}
+        </button>
+      </div>
+
+      {value && !recording && (
+        <button
+          type="button"
+          onClick={handleClear}
           className="p-1.5 rounded-lg text-muted hover:text-danger hover:bg-card-hover transition-colors"
+          title="清除快捷键"
         >
           <X className="w-4 h-4" />
         </button>

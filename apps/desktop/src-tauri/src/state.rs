@@ -1,3 +1,4 @@
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::sync::Mutex;
 
@@ -23,6 +24,7 @@ pub struct AppState {
     pub quick_link_service: QuickLinkService,
     pub app_shortcut_service: AppShortcutService,
     pub hotkey_reload_tx: Mutex<Option<mpsc::Sender<()>>>,
+    pub hotkey_suppressed: AtomicBool,
 }
 
 impl AppState {
@@ -65,6 +67,7 @@ impl AppState {
             quick_link_service,
             app_shortcut_service,
             hotkey_reload_tx: Mutex::new(None),
+            hotkey_suppressed: AtomicBool::new(false),
         })
     }
 

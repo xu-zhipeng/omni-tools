@@ -178,6 +178,11 @@ export async function executeSearchResult(
   });
 }
 
+// --- Global hotkey suppression (for keybinding recording) ---
+export async function setHotkeySuppressed(suppressed: boolean): Promise<void> {
+  return invoke('set_hotkey_suppressed', { suppressed });
+}
+
 // --- Settings ---
 export async function getSettings(): Promise<AppSettings> {
   return invoke('get_settings');

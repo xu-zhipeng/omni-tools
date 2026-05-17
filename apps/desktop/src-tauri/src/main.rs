@@ -48,6 +48,13 @@ fn exit_app(handle: tauri::AppHandle) {
     handle.exit(0);
 }
 
+#[tauri::command]
+fn set_hotkey_suppressed(state: State<'_, AppState>, suppressed: bool) {
+    state
+        .hotkey_suppressed
+        .store(suppressed, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn main() {
     init_logging();
     info!(
@@ -179,12 +186,22 @@ fn main() {
             commands::import_shortcuts,
             commands::write_text_file,
             commands::read_text_file,
+            set_hotkey_suppressed,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run tauri application");
 }
 
 fn trigger_hotkey_action(handle: &tauri::AppHandle, action: &str) {
+    // 快捷键录制中不触发全局快捷键
+    let state = handle.state::<AppState>();
+    if state
+        .hotkey_suppressed
+        .load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return;
+    }
+
     if let Some(window) = handle.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();

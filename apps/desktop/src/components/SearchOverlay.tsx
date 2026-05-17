@@ -6,12 +6,16 @@ import {
   Terminal,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   searchAll,
   executeSearchResult,
   getSettings,
 } from "../services/api";
 import type { SearchResult, SearchScope } from "../types";
+
+const IMAGE_EXT_RE = /\.(png|jpg|jpeg|ico|bmp|gif|svg)$/i;
+function hasImageExt(p: string | null | undefined): boolean { return !!p && IMAGE_EXT_RE.test(p); }
 
 interface Props {
   defaultScope?: SearchScope;
@@ -242,17 +246,25 @@ export default function SearchOverlay({
                     }}
                     onMouseEnter={() => setSelectedIndex(idx)}
                   >
-                    <Icon
-                      className={`w-4 h-4 shrink-0 ${
-                        isSelected
-                          ? "text-white"
-                          : type === "clipboard"
-                            ? "text-primary"
-                            : type === "quick_link"
-                              ? "text-accent"
-                              : "text-success"
-                      }`}
-                    />
+                    {item.icon_path && hasImageExt(item.icon_path) ? (
+                      <img
+                        src={convertFileSrc(item.icon_path)}
+                        alt=""
+                        className="w-5 h-5 shrink-0 object-contain rounded"
+                      />
+                    ) : (
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          isSelected
+                            ? "text-white"
+                            : type === "clipboard"
+                              ? "text-primary"
+                              : type === "quick_link"
+                                ? "text-accent"
+                                : "text-success"
+                        }`}
+                      />
+                    )}
                     <div className="flex-1 min-w-0">
                       <div
                         className={`text-sm truncate ${isSelected ? "text-white" : ""}`}
