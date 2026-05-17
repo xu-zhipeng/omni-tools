@@ -58,6 +58,12 @@ pub fn start_hotkey_listener(
     {
         linux::start_hotkey_listener(registrations, stop)
     }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (registrations, stop);
+        Err("当前平台不支持全局快捷键".to_string())
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -98,3 +104,13 @@ pub type DefaultUrlOpener = linux::LinuxUrlOpener;
 pub type DefaultAppLauncher = linux::LinuxAppLauncher;
 #[cfg(target_os = "linux")]
 pub type DefaultAppMetadataReader = linux::LinuxAppMetadataReader;
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+pub use noop::{
+    NoopClipboardAdapter as DefaultClipboardAdapter,
+    NoopHotkeyAdapter as DefaultHotkeyAdapter,
+    NoopPasteAdapter as DefaultPasteAdapter,
+    NoopUrlOpener as DefaultUrlOpener,
+    NoopAppLauncher as DefaultAppLauncher,
+    NoopAppMetadataReader as DefaultAppMetadataReader,
+};
