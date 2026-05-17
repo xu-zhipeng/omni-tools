@@ -244,6 +244,28 @@ export default function SettingsPage() {
               className="rounded"
             />
           </label>
+          <div className="flex items-center justify-between">
+            <span className="text-sm">关闭窗口时</span>
+            <div className="flex gap-1">
+              {([
+                { value: 'ask' as const, label: '每次询问' },
+                { value: 'exit' as const, label: '退出应用' },
+                { value: 'hide_to_tray' as const, label: '隐藏到托盘' },
+              ]).map(({ value, label }) => (
+                <button
+                  key={value}
+                  onClick={() => update({ close_behavior: value })}
+                  className={`px-3 py-1.5 text-sm rounded-lg border transition-colors ${
+                    settings.close_behavior === value
+                      ? 'border-primary bg-primary-soft text-primary'
+                      : 'border-border text-muted hover:text-foreground hover:bg-card-hover'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
         </Section>
 
         {/* Hotkeys */}
