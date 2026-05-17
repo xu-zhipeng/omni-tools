@@ -202,6 +202,14 @@ fn trigger_hotkey_action(handle: &tauri::AppHandle, action: &str) {
         return;
     }
 
+    // 应用启动快捷键：直接发射事件让前端处理，不弹起 omni 窗口抢夺焦点
+    if action.starts_with("launch_app:") {
+        if let Err(e) = handle.emit("hotkey-triggered", action) {
+            tracing::error!(%e, "发送快捷键事件失败");
+        }
+        return;
+    }
+
     if let Some(window) = handle.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
