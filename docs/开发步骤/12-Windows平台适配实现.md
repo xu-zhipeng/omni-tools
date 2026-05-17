@@ -1,8 +1,8 @@
-# 12 — Windows 平台适配实现
+﻿# 12 — Windows 平台适配实现
 
 ## 1. 目标
 
-在 `crates/omni-platform/src/windows.rs` 中，将 6 个适配器从 Noop 空实现替换为基于 Win32 API 的真实实现，使 Omni Tools 在 Windows 上可完整运行剪切板历史、网页快开、应用快捷启动、全局快捷键等全部功能。
+在 `crates/omni-platform/src/windows.rs` 中，将 6 个适配器从 Noop 空实现替换为基于 Win32 API 的真实实现，使 Omni Tools 在 Windows 上可完整运行剪切板历史、网页快开、应用启动、全局快捷键等全部功能。
 
 ## 2. 前置条件
 

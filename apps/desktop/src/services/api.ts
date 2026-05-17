@@ -11,6 +11,8 @@ import type {
   SearchScope,
   AppSettings,
   AppMetadata,
+  ImportResult,
+  ImportPreview,
 } from '../types';
 
 // --- Clipboard ---
@@ -193,4 +195,25 @@ export async function resetSettings(): Promise<AppSettings> {
 
 export async function exitApp(): Promise<void> {
   return invoke('exit_app');
+}
+
+// --- Import/Export ---
+export async function exportShortcuts(kind?: string): Promise<string> {
+  return invoke('export_shortcuts', { kind: kind ?? null });
+}
+
+export async function previewImport(json: string): Promise<ImportPreview> {
+  return invoke('preview_import', { json });
+}
+
+export async function importShortcuts(json: string, strategy?: string): Promise<ImportResult> {
+  return invoke('import_shortcuts', { json, strategy: strategy ?? null });
+}
+
+export async function writeTextFile(path: string, content: string): Promise<void> {
+  return invoke('write_text_file', { path, content });
+}
+
+export async function readTextFile(path: string): Promise<string> {
+  return invoke('read_text_file', { path });
 }

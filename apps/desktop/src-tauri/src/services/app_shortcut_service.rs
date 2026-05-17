@@ -6,7 +6,8 @@ use tracing::{debug, warn};
 
 use omni_core::{
     validation::{validate_app_target, validate_hotkey_format, validate_required_text},
-    AppError, AppResult, AppShortcut, CreateAppShortcutInput, UpdateAppShortcutInput,
+    AppError, AppResult, AppShortcut, AppShortcutExportItem, ConflictStrategy, CreateAppShortcutInput,
+    ImportCounts, UpdateAppShortcutInput,
 };
 use omni_platform::{AppLauncher, AppMetadata, AppMetadataReader};
 use omni_storage::AppShortcutRepository;
@@ -274,6 +275,125 @@ impl AppShortcutService {
                 })
             }
         }
+    }
+
+    pub fn export_all(&self, connection: &Connection) -> AppResult<Vec<AppShortcutExportItem>> {
+        let repository = AppShortcutRepository::new(connection);
+        let items = repository.list_all()?;
+        Ok(items
+            .into_iter()
+            .map(|item| AppShortcutExportItem {
+                name: item.name,
+                app_path: item.app_path,
+                app_identifier: item.app_identifier,
+                aliases: item.aliases,
+                group: item.group,
+                description: item.description,
+                enabled: item.enabled,
+                hotkey: item.hotkey,
+                sort_weight: item.sort_weight,
+            })
+            .collect())
+    }
+
+    pub fn import_items(
+        &self,
+        connection: &Connection,
+        items: Vec<AppShortcutExportItem>,
+        strategy: &ConflictStrategy,
+    ) -> AppResult<(ImportCounts, Vec<String>)> {
+        let repository = AppShortcutRepository::new(connection);
+        let existing = repository.list_all()?;
+        let mut counts = ImportCounts::default();
+        let mut warnings: Vec<String> = Vec::new();
+
+        for item in items {
+            // 验证热键格式
+            if let Some(ref hotkey) = item.hotkey {
+                if let Err(e) = validate_hotkey_format(hotkey) {
+                    counts.errors += 1;
+                    warnings.push(format!("{}: 热键格式无效 ({e})", item.name));
+                    continue;
+                }
+            }
+
+            // 验证 app target
+            if let Err(_) = validate_app_target(
+                item.app_path.as_deref(),
+                item.app_identifier.as_deref(),
+            ) {
+                counts.errors += 1;
+                warnings.push(format!("{}: 应用路径和标识不能同时为空", item.name));
+                continue;
+            }
+
+            // 重复检测: name 匹配 AND (app_identifier 匹配 OR app_path 匹配)
+            let duplicate = existing.iter().find(|e| {
+                if !e.name.eq_ignore_ascii_case(&item.name) {
+                    return false;
+                }
+                if let (Some(ref a), Some(ref b)) = (&item.app_identifier, &e.app_identifier) {
+                    if a.eq_ignore_ascii_case(b) {
+                        return true;
+                    }
+                }
+                if let (Some(ref a), Some(ref b)) = (&item.app_path, &e.app_path) {
+                    if a.eq_ignore_ascii_case(b) {
+                        return true;
+                    }
+                }
+                false
+            });
+
+            match (duplicate, strategy) {
+                (Some(_), ConflictStrategy::Skip) => {
+                    counts.skipped += 1;
+                    continue;
+                }
+                (Some(existing_item), ConflictStrategy::Overwrite) => {
+                    let now = Utc::now();
+                    let mut updated = existing_item.clone();
+                    updated.name = item.name;
+                    updated.app_path = item.app_path;
+                    updated.app_identifier = item.app_identifier;
+                    updated.aliases = item.aliases;
+                    updated.group = item.group;
+                    updated.description = item.description;
+                    updated.enabled = item.enabled;
+                    updated.hotkey = item.hotkey;
+                    updated.sort_weight = item.sort_weight;
+                    updated.updated_at = now;
+                    repository.save(&updated)?;
+                    counts.overwritten += 1;
+                }
+                _ => {
+                    match self.create(
+                        connection,
+                        CreateAppShortcutInput {
+                            name: item.name.clone(),
+                            app_path: item.app_path.clone(),
+                            app_identifier: item.app_identifier.clone(),
+                            icon_path: None,
+                            aliases: item.aliases.clone(),
+                            group: item.group.clone(),
+                            description: item.description.clone(),
+                            enabled: item.enabled,
+                            hotkey: item.hotkey.clone(),
+                            sort_weight: item.sort_weight,
+                        },
+                    ) {
+                        Ok(_) => counts.imported += 1,
+                        Err(e) => {
+                            warn!(%e, name = %item.name, "import app shortcut failed");
+                            counts.errors += 1;
+                            warnings.push(format!("{}: 导入失败 ({e})", item.name));
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok((counts, warnings))
     }
 }
 

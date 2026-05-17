@@ -1,4 +1,4 @@
-import { ClipboardList, Globe, Terminal, Settings, Search, PanelLeftClose, PanelLeft } from 'lucide-react';
+﻿import { ClipboardList, Globe, Terminal, Settings, Search, PanelLeftClose, PanelLeft } from 'lucide-react';
 
 export type TabId = 'search' | 'clipboard' | 'quicklinks' | 'appshortcuts' | 'settings';
 
@@ -13,7 +13,7 @@ const tabs: { id: TabId; label: string; icon: typeof Search }[] = [
   { id: 'search', label: '统一搜索', icon: Search },
   { id: 'clipboard', label: '剪切板历史', icon: ClipboardList },
   { id: 'quicklinks', label: '网页快开', icon: Globe },
-  { id: 'appshortcuts', label: '应用快捷启动', icon: Terminal },
+  { id: 'appshortcuts', label: '应用启动', icon: Terminal },
   { id: 'settings', label: '设置', icon: Settings },
 ];
 

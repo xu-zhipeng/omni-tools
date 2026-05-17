@@ -1,0 +1,82 @@
+﻿use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+/// 导出清单 —— 包含网页快开和应用启动的配置数据
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportManifest {
+    pub version: u32,
+    pub exported_at: DateTime<Utc>,
+    pub platform: String,
+    pub quick_links: Vec<QuickLinkExportItem>,
+    pub app_shortcuts: Vec<AppShortcutExportItem>,
+}
+
+/// 网页快开导出项（仅含配置字段，不含运行时统计）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuickLinkExportItem {
+    pub name: String,
+    pub url: String,
+    pub aliases: Vec<String>,
+    pub group: Option<String>,
+    pub description: Option<String>,
+    pub enabled: bool,
+    pub sort_weight: i32,
+}
+
+/// 应用启动导出项（仅含配置字段，不含运行时统计）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppShortcutExportItem {
+    pub name: String,
+    pub app_path: Option<String>,
+    pub app_identifier: Option<String>,
+    pub aliases: Vec<String>,
+    pub group: Option<String>,
+    pub description: Option<String>,
+    pub enabled: bool,
+    pub hotkey: Option<String>,
+    pub sort_weight: i32,
+}
+
+/// 导入冲突处理策略
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictStrategy {
+    Skip,
+    Overwrite,
+    Duplicate,
+}
+
+/// 导入结果
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportResult {
+    pub quick_links: ImportCounts,
+    pub app_shortcuts: ImportCounts,
+    pub warnings: Vec<String>,
+}
+
+/// 导入计数
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct ImportCounts {
+    pub imported: u32,
+    pub skipped: u32,
+    pub overwritten: u32,
+    pub errors: u32,
+}
+
+/// 导入预览
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportPreview {
+    pub quick_links: Vec<ImportPreviewItem>,
+    pub app_shortcuts: Vec<ImportPreviewItem>,
+    pub total_quick_links: u32,
+    pub total_app_shortcuts: u32,
+    pub warnings: Vec<String>,
+}
+
+/// 导入预览单项
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportPreviewItem {
+    pub name: String,
+    pub action: String, // "new" | "conflict" | "skip"
+    pub existing_name: Option<String>,
+}

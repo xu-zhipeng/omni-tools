@@ -7,7 +7,8 @@ use tracing::{debug, warn};
 
 use omni_core::{
     validation::{normalize_url, validate_required_text},
-    AppError, AppResult, CreateQuickLinkInput, QuickLink, QuickLinkSettings, UpdateQuickLinkInput,
+    AppError, AppResult, ConflictStrategy, CreateQuickLinkInput, ImportCounts, QuickLink,
+    QuickLinkExportItem, QuickLinkSettings, UpdateQuickLinkInput,
 };
 use omni_platform::UrlOpener;
 use omni_storage::{icon_cache_dir, QuickLinkRepository};
@@ -194,6 +195,88 @@ impl QuickLinkService {
                 Ok(item) // Failure is non-blocking
             }
         }
+    }
+
+    pub fn export_all(&self, connection: &Connection) -> AppResult<Vec<QuickLinkExportItem>> {
+        let repository = QuickLinkRepository::new(connection);
+        let items = repository.list_all()?;
+        Ok(items
+            .into_iter()
+            .map(|item| QuickLinkExportItem {
+                name: item.name,
+                url: item.url,
+                aliases: item.aliases,
+                group: item.group,
+                description: item.description,
+                enabled: item.enabled,
+                sort_weight: item.sort_weight,
+            })
+            .collect())
+    }
+
+    pub fn import_items(
+        &self,
+        connection: &Connection,
+        items: Vec<QuickLinkExportItem>,
+        strategy: &ConflictStrategy,
+    ) -> AppResult<ImportCounts> {
+        let repository = QuickLinkRepository::new(connection);
+        let existing = repository.list_all()?;
+        let mut counts = ImportCounts::default();
+
+        for item in items {
+            // 重复检测：name + url 完全相同
+            let duplicate = existing.iter().find(|e| {
+                e.name.eq_ignore_ascii_case(&item.name)
+                    && e.url.eq_ignore_ascii_case(&item.url)
+            });
+
+            match (duplicate, strategy) {
+                (Some(_), ConflictStrategy::Skip) => {
+                    counts.skipped += 1;
+                    continue;
+                }
+                (Some(existing_item), ConflictStrategy::Overwrite) => {
+                    // 更新已有项
+                    let now = Utc::now();
+                    let mut updated = existing_item.clone();
+                    updated.name = item.name;
+                    updated.url = item.url;
+                    updated.aliases = item.aliases;
+                    updated.group = item.group;
+                    updated.description = item.description;
+                    updated.enabled = item.enabled;
+                    updated.sort_weight = item.sort_weight;
+                    updated.updated_at = now;
+                    repository.save(&updated)?;
+                    counts.overwritten += 1;
+                }
+                _ => {
+                    // Duplicate 或无冲突：创建新项
+                    match self.create(
+                        connection,
+                        CreateQuickLinkInput {
+                            name: item.name.clone(),
+                            url: item.url.clone(),
+                            icon_path: None,
+                            aliases: item.aliases.clone(),
+                            group: item.group.clone(),
+                            description: item.description.clone(),
+                            enabled: item.enabled,
+                            sort_weight: item.sort_weight,
+                        },
+                    ) {
+                        Ok(_) => counts.imported += 1,
+                        Err(e) => {
+                            warn!(%e, name = %item.name, "import quick link failed");
+                            counts.errors += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(counts)
     }
 }
 

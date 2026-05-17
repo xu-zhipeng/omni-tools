@@ -1,14 +1,20 @@
-import { useState, useEffect } from 'react';
-import { RotateCcw, Monitor, Sun, Moon } from 'lucide-react';
-import { getSettings, updateSettings, resetSettings } from '../services/api';
+﻿import { useState, useEffect } from 'react';
+import { RotateCcw, Monitor, Sun, Moon, Download, Upload } from 'lucide-react';
+import { getSettings, updateSettings, resetSettings, exportShortcuts, previewImport, importShortcuts, writeTextFile, readTextFile } from '../services/api';
+import { save, open } from '@tauri-apps/plugin-dialog';
 import KeybindingRecorder from '../components/KeybindingRecorder';
-import type { AppSettings, ThemeMode, AppLanguage, SearchScope, EmptySearchMode } from '../types';
+import ImportPreviewDialog from '../components/ImportPreviewDialog';
+import type { AppSettings, ThemeMode, AppLanguage, SearchScope, EmptySearchMode, ImportPreview } from '../types';
 
 export default function SettingsPage() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showImportPreview, setShowImportPreview] = useState(false);
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const [importJson, setImportJson] = useState('');
+  const [importResult, setImportResult] = useState<string | null>(null);
 
   useEffect(() => {
     setLoading(true);
@@ -53,6 +59,68 @@ export default function SettingsPage() {
       setError(typeof e === 'string' ? e : e?.message || '重置失败');
       // 数据库已在后端更新，重新加载确保 UI 与服务端同步
       getSettings().then(setSettings).catch(() => {});
+    }
+  };
+
+  const handleExport = async () => {
+    setError(null);
+    setImportResult(null);
+    try {
+      const json = await exportShortcuts(); // undefined = 导出全部
+      const now = new Date().toISOString().slice(0, 10);
+      const filePath = await save({
+        defaultPath: `omni-backup-${now}.json`,
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (filePath) {
+        await writeTextFile(filePath, json);
+      }
+    } catch (e: any) {
+      setError(typeof e === 'string' ? e : e?.message || '导出失败');
+    }
+  };
+
+  const handleImport = async () => {
+    setError(null);
+    setImportResult(null);
+    try {
+      const filePath = await open({
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+        multiple: false,
+      });
+      if (!filePath) return;
+
+      const content = await readTextFile(filePath as string);
+      const preview = await previewImport(content);
+      setImportPreview(preview);
+      setImportJson(content);
+      setShowImportPreview(true);
+    } catch (e: any) {
+      setError(typeof e === 'string' ? e : e?.message || '导入失败');
+    }
+  };
+
+  const handleImportConfirm = async (strategy: string) => {
+    try {
+      const result = await importShortcuts(importJson, strategy);
+      setShowImportPreview(false);
+      setImportPreview(null);
+      setImportJson('');
+
+      const ql = result.quick_links;
+      const app = result.app_shortcuts;
+      const parts: string[] = [];
+      const total = ql.imported + ql.overwritten + app.imported + app.overwritten;
+      if (total > 0) parts.push(`成功导入 ${total} 项`);
+      const skipped = ql.skipped + app.skipped;
+      if (skipped > 0) parts.push(`跳过 ${skipped} 项`);
+      const errs = ql.errors + app.errors;
+      if (errs > 0) parts.push(`${errs} 项失败`);
+      if (result.warnings.length > 0) parts.push(`${result.warnings.length} 个警告`);
+      setImportResult(parts.join('，'));
+    } catch (e: any) {
+      setError(typeof e === 'string' ? e : e?.message || '导入失败');
+      setShowImportPreview(false);
     }
   };
 
@@ -177,7 +245,7 @@ export default function SettingsPage() {
               onChange={v => updateNested('hotkeys', { open_quick_link: v })}
             />
           </Field>
-          <Field label="打开应用快捷启动">
+          <Field label="打开应用启动">
             <KeybindingRecorder
               value={settings.hotkeys.open_app_shortcut}
               onChange={v => updateNested('hotkeys', { open_app_shortcut: v })}
@@ -254,9 +322,9 @@ export default function SettingsPage() {
         </Section>
 
         {/* App Shortcut */}
-        <Section title="应用快捷启动">
+        <Section title="应用启动">
           <label className="flex items-center justify-between">
-            <span className="text-sm">启用应用快捷启动</span>
+            <span className="text-sm">启用应用启动</span>
             <input
               type="checkbox"
               checked={settings.app_shortcut.enabled}
@@ -342,11 +410,46 @@ export default function SettingsPage() {
           </div>
         </Section>
 
+        {/* Data Management */}
+        <Section title="数据管理">
+          {importResult && (
+            <div className="text-sm text-success bg-success/5 border border-success/20 rounded-lg px-3 py-2">
+              {importResult}
+            </div>
+          )}
+          <div className="flex items-center gap-3">
+            <button
+              onClick={handleImport}
+              className="flex items-center gap-2 px-4 py-2 text-sm rounded-lg border border-border text-muted hover:text-foreground hover:bg-card-hover transition-colors"
+            >
+              <Download className="w-4 h-4" />
+              导入配置
+            </button>
+            <button
+              onClick={handleExport}
+              className="flex items-center gap-2 px-4 py-2 text-sm rounded-lg border border-border text-muted hover:text-foreground hover:bg-card-hover transition-colors"
+            >
+              <Upload className="w-4 h-4" />
+              导出配置
+            </button>
+            <span className="text-xs text-muted">管理网页快开和应用启动</span>
+          </div>
+        </Section>
+
         {/* Save indicator */}
         {saving && (
           <div className="text-center text-xs text-muted">保存中...</div>
         )}
       </div>
+
+      {/* Import Preview Dialog */}
+      {showImportPreview && importPreview && (
+        <ImportPreviewDialog
+          preview={importPreview}
+          onConfirm={handleImportConfirm}
+          onCancel={() => { setShowImportPreview(false); setImportPreview(null); setImportJson(''); }}
+        />
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+﻿import { useState, useEffect, useCallback } from 'react';
 import { Search, Terminal, Plus, Pencil, Trash2, Play, Check, FolderOpen } from 'lucide-react';
 import { listAppShortcuts, createAppShortcut, updateAppShortcut, deleteAppShortcut, launchAppShortcut, readAppMetadata } from '../services/api';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -171,7 +171,7 @@ export default function AppShortcutPage() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
             <input
               className="w-full pl-9 pr-3 py-2 bg-card border border-border rounded-lg text-sm outline-none focus:border-primary"
-              placeholder="搜索应用快捷启动..."
+              placeholder="搜索应用启动..."
               value={query}
               onChange={e => setQuery(e.target.value)}
             />
@@ -200,7 +200,7 @@ export default function AppShortcutPage() {
         {error && <div className="px-6 py-4 text-sm text-danger">{error}</div>}
 
         {!loading && !error && items.length === 0 && (
-          <div className="flex items-center justify-center h-full text-sm text-muted">暂无应用快捷启动</div>
+          <div className="flex items-center justify-center h-full text-sm text-muted">暂无应用启动</div>
         )}
 
         {items.map(item => (

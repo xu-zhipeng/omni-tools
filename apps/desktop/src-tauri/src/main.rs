@@ -170,6 +170,11 @@ fn main() {
             commands::read_app_metadata,
             commands::search_all,
             commands::execute_search_result,
+            commands::export_shortcuts,
+            commands::preview_import,
+            commands::import_shortcuts,
+            commands::write_text_file,
+            commands::read_text_file,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run tauri application");

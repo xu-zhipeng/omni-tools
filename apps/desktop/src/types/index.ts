@@ -164,6 +164,66 @@ export interface SearchSettings {
   empty_search_mode: EmptySearchMode;
 }
 
+// --- Import/Export ---
+export interface ExportManifest {
+  version: number;
+  exported_at: string;
+  platform: string;
+  quick_links: QuickLinkExportItem[];
+  app_shortcuts: AppShortcutExportItem[];
+}
+
+export interface QuickLinkExportItem {
+  name: string;
+  url: string;
+  aliases: string[];
+  group: string | null;
+  description: string | null;
+  enabled: boolean;
+  sort_weight: number;
+}
+
+export interface AppShortcutExportItem {
+  name: string;
+  app_path: string | null;
+  app_identifier: string | null;
+  aliases: string[];
+  group: string | null;
+  description: string | null;
+  enabled: boolean;
+  hotkey: string | null;
+  sort_weight: number;
+}
+
+export type ConflictStrategy = 'skip' | 'overwrite' | 'duplicate';
+
+export interface ImportResult {
+  quick_links: ImportCounts;
+  app_shortcuts: ImportCounts;
+  warnings: string[];
+}
+
+export interface ImportCounts {
+  imported: number;
+  skipped: number;
+  overwritten: number;
+  errors: number;
+}
+
+export interface ImportPreview {
+  quick_links: ImportPreviewItem[];
+  app_shortcuts: ImportPreviewItem[];
+  total_quick_links: number;
+  total_app_shortcuts: number;
+  warnings: string[];
+}
+
+export interface ImportPreviewItem {
+  name: string;
+  action: string;
+  existing_name: string | null;
+}
+
 export interface AppSettings {
   close_behavior: CloseBehavior;
   theme: ThemeMode;
