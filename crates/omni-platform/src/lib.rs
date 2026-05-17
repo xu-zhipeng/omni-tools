@@ -28,7 +28,11 @@ pub fn cache_app_icon(app_path: &str, cache_dir: &std::path::Path) -> Option<Str
     {
         macos::cache_app_icon(app_path, cache_dir)
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::cache_app_icon(app_path, cache_dir)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         let _ = (app_path, cache_dir);
         None
