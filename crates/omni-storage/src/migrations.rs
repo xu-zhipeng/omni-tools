@@ -72,8 +72,14 @@ const MIGRATIONS: &[(&str, &str)] = &[(
           updated_at TEXT NOT NULL
         );
         "#,
-)];
-
+),
+    (
+        "0002_add_image_path",
+        r#"
+        ALTER TABLE clipboard_items ADD COLUMN image_path TEXT;
+        "#,
+    ),
+];
 pub fn run_migrations(connection: &Connection) -> AppResult<()> {
     connection
         .execute_batch(

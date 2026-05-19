@@ -63,6 +63,7 @@ impl SearchService {
                         empty_search_mode,
                     );
 
+                    let is_image = item.content_type == omni_core::ClipboardContentType::Image;
                     results.push(SearchResult {
                         id: item.id,
                         result_type: SearchResultType::Clipboard,
@@ -72,10 +73,11 @@ impl SearchService {
                             match item.content_type {
                                 omni_core::ClipboardContentType::Url => "URL",
                                 omni_core::ClipboardContentType::Code => "代码",
+                                omni_core::ClipboardContentType::Image => "图片",
                                 omni_core::ClipboardContentType::Text => "文本",
                             }
                         ),
-                        icon_path: None,
+                        icon_path: if is_image { item.image_path.clone() } else { None },
                         score,
                         action: SearchAction::CopyClipboard,
                         source_order: 0,

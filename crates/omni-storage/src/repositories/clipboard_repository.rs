@@ -18,12 +18,13 @@ impl<'a> ClipboardRepository<'a> {
             .execute(
                 r#"
                 INSERT INTO clipboard_items (
-                    id, content_type, content, content_hash, preview, source_app,
+                    id, content_type, content, content_hash, preview, image_path, source_app,
                     is_favorite, created_at, updated_at, last_used_at, use_count
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                 ON CONFLICT(content_hash) DO UPDATE SET
                     content = excluded.content,
                     preview = excluded.preview,
+                    image_path = excluded.image_path,
                     source_app = excluded.source_app,
                     updated_at = excluded.updated_at,
                     last_used_at = excluded.last_used_at,
@@ -35,6 +36,7 @@ impl<'a> ClipboardRepository<'a> {
                     item.content,
                     item.content_hash,
                     item.preview,
+                    item.image_path,
                     item.source_app,
                     item.is_favorite,
                     item.created_at.to_rfc3339(),
@@ -51,7 +53,7 @@ impl<'a> ClipboardRepository<'a> {
     pub fn find_by_hash(&self, content_hash: &str) -> AppResult<Option<ClipboardItem>> {
         self.connection
             .query_row(
-                "SELECT id, content_type, content, content_hash, preview, source_app, is_favorite, created_at, updated_at, last_used_at, use_count FROM clipboard_items WHERE content_hash = ?1 LIMIT 1",
+                "SELECT id, content_type, content, content_hash, preview, image_path, source_app, is_favorite, created_at, updated_at, last_used_at, use_count FROM clipboard_items WHERE content_hash = ?1 LIMIT 1",
                 [content_hash],
                 map_clipboard_item,
             )
@@ -63,7 +65,7 @@ impl<'a> ClipboardRepository<'a> {
         let mut statement = self
             .connection
             .prepare(
-                "SELECT id, content_type, content, content_hash, preview, source_app, is_favorite, created_at, updated_at, last_used_at, use_count FROM clipboard_items ORDER BY updated_at DESC LIMIT ?1",
+                "SELECT id, content_type, content, content_hash, preview, image_path, source_app, is_favorite, created_at, updated_at, last_used_at, use_count FROM clipboard_items ORDER BY updated_at DESC LIMIT ?1",
             )
             .map_err(map_rusqlite_error)?;
 
@@ -158,7 +160,7 @@ impl<'a> ClipboardRepository<'a> {
         offset: usize,
     ) -> AppResult<Vec<ClipboardItem>> {
         let mut sql = String::from(
-            "SELECT id, content_type, content, content_hash, preview, source_app, is_favorite, created_at, updated_at, last_used_at, use_count FROM clipboard_items WHERE 1=1",
+            "SELECT id, content_type, content, content_hash, preview, image_path, source_app, is_favorite, created_at, updated_at, last_used_at, use_count FROM clipboard_items WHERE 1=1",
         );
         let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
 
@@ -224,14 +226,15 @@ fn map_clipboard_item(row: &Row<'_>) -> rusqlite::Result<ClipboardItem> {
         content: row.get(2)?,
         content_hash: row.get(3)?,
         preview: row.get(4)?,
-        source_app: row.get(5)?,
-        is_favorite: row.get(6)?,
-        created_at: parse_datetime(&row.get::<_, String>(7)?),
-        updated_at: parse_datetime(&row.get::<_, String>(8)?),
+        image_path: row.get(5)?,
+        source_app: row.get(6)?,
+        is_favorite: row.get(7)?,
+        created_at: parse_datetime(&row.get::<_, String>(8)?),
+        updated_at: parse_datetime(&row.get::<_, String>(9)?),
         last_used_at: row
-            .get::<_, Option<String>>(9)?
+            .get::<_, Option<String>>(10)?
             .map(|value| parse_datetime(&value)),
-        use_count: row.get(10)?,
+        use_count: row.get(11)?,
     })
 }
 
@@ -240,6 +243,7 @@ fn clipboard_content_type_to_db(value: ClipboardContentType) -> &'static str {
         ClipboardContentType::Text => "text",
         ClipboardContentType::Url => "url",
         ClipboardContentType::Code => "code",
+        ClipboardContentType::Image => "image",
     }
 }
 
@@ -247,6 +251,7 @@ fn clipboard_content_type_from_db(value: &str) -> ClipboardContentType {
     match value {
         "url" => ClipboardContentType::Url,
         "code" => ClipboardContentType::Code,
+        "image" => ClipboardContentType::Image,
         _ => ClipboardContentType::Text,
     }
 }
@@ -278,6 +283,7 @@ mod tests {
             content: format!("content-{id}"),
             content_hash: hash.to_string(),
             preview: format!("preview-{id}"),
+            image_path: None,
             source_app: None,
             is_favorite,
             created_at: updated_at,

@@ -52,9 +52,11 @@ impl AppState {
         let mut hotkey_service = HotkeyService::new(DefaultHotkeyAdapter::default());
         hotkey_service.refresh_hotkeys(&settings.hotkeys, &app_bindings)?;
 
+        let cache_dir = omni_storage::clipboard_image_cache_dir()?;
         let clipboard_service = ClipboardService::new(
             Box::new(DefaultClipboardAdapter::default()),
             Box::new(DefaultPasteAdapter::default()),
+            cache_dir,
         );
 
         let quick_link_service = QuickLinkService::new(Box::new(DefaultUrlOpener::default()));

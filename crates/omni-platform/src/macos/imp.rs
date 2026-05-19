@@ -71,6 +71,95 @@ impl ClipboardAdapter for MacOsClipboardAdapter {
         }
     }
 
+    fn read_image(&self) -> AppResult<Option<Vec<u8>>> {
+        use objc2::msg_send;
+        use objc2_foundation::NSString;
+
+        unsafe {
+            let cls = objc2::runtime::AnyClass::get(c"NSPasteboard")
+                .ok_or_else(|| AppError::platform("无法获取 NSPasteboard 类"))?;
+            let general_pboard: *mut objc2::runtime::NSObject = msg_send![cls, generalPasteboard];
+            if general_pboard.is_null() {
+                return Ok(None);
+            }
+
+            // Try PNG first (NSPasteboardTypePNG = "public.png")
+            let png_type = NSString::from_str("public.png");
+            let data: *mut objc2::runtime::NSObject =
+                msg_send![general_pboard, dataForType: &*png_type];
+
+            if !data.is_null() {
+                let bytes: *const std::ffi::c_void = msg_send![data, bytes];
+                let len: usize = msg_send![data, length];
+                let slice = std::slice::from_raw_parts(bytes as *const u8, len);
+                return Ok(Some(slice.to_vec()));
+            }
+
+            // Fallback: TIFF (NSPasteboardTypeTIFF = "public.tiff")
+            let tiff_type = NSString::from_str("public.tiff");
+            let tiff_data: *mut objc2::runtime::NSObject =
+                msg_send![general_pboard, dataForType: &*tiff_type];
+
+            if tiff_data.is_null() {
+                return Ok(None);
+            }
+
+            let tiff_bytes: *const std::ffi::c_void = msg_send![tiff_data, bytes];
+            let tiff_len: usize = msg_send![tiff_data, length];
+            let tiff_slice = std::slice::from_raw_parts(tiff_bytes as *const u8, tiff_len);
+
+            // 用 image crate 将 TIFF 转为 PNG 字节
+            let img = image::load_from_memory(tiff_slice)
+                .map_err(|e| AppError::platform(format!("剪切板图片解码失败：{e}")))?;
+            let mut png_buf = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut png_buf, image::ImageFormat::Png)
+                .map_err(|e| AppError::platform(format!("剪切板图片编码失败：{e}")))?;
+            Ok(Some(png_buf.into_inner()))
+        }
+    }
+
+    fn write_image(&self, data: &[u8]) -> AppResult<()> {
+        use objc2::msg_send;
+        use objc2_foundation::NSString;
+
+        unsafe {
+            let cls = objc2::runtime::AnyClass::get(c"NSPasteboard")
+                .ok_or_else(|| AppError::platform("无法获取 NSPasteboard 类"))?;
+            let general_pboard: *mut objc2::runtime::NSObject = msg_send![cls, generalPasteboard];
+            if general_pboard.is_null() {
+                return Err(AppError::platform("无法获取系统粘贴板"));
+            }
+
+            // 清空粘贴板
+            let _: () = msg_send![general_pboard, clearContents];
+
+            // 从字节创建 NSData
+            let ns_data_cls = objc2::runtime::AnyClass::get(c"NSData")
+                .ok_or_else(|| AppError::platform("无法获取 NSData 类"))?;
+            let ns_data: *mut objc2::runtime::NSObject = msg_send![
+                ns_data_cls,
+                dataWithBytes: data.as_ptr() as *const std::ffi::c_void,
+                length: data.len()
+            ];
+            if ns_data.is_null() {
+                return Err(AppError::platform("创建 NSData 失败"));
+            }
+
+            let png_type = NSString::from_str("public.png");
+            let success: bool = msg_send![
+                general_pboard,
+                setData: ns_data,
+                forType: &*png_type
+            ];
+
+            if !success {
+                return Err(AppError::platform("写入剪切板图片失败"));
+            }
+
+            Ok(())
+        }
+    }
+
     fn current_change_token(&self) -> AppResult<Option<String>> {
         // 使用 osascript JavaScript 调用 NSPasteboard.generalPasteboard.changeCount，
         // 这是系统级粘贴板序列号，每次粘贴板内容变更自动递增。

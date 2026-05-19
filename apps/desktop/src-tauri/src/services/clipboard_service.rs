@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -7,7 +8,8 @@ use rusqlite::Connection;
 use tracing::{debug, warn};
 
 use omni_core::{
-    hash_sha256, AppResult, ClipboardContentType, ClipboardItem, ClipboardSettings,
+    hash_bytes, hash_sha256, AppError, AppResult, ClipboardContentType, ClipboardItem,
+    ClipboardSettings,
 };
 use omni_platform::{ClipboardAdapter, PasteAdapter};
 use omni_storage::ClipboardRepository;
@@ -17,18 +19,21 @@ pub struct ClipboardService {
     paste_adapter: Box<dyn PasteAdapter>,
     paused: AtomicBool,
     last_written_hash: Mutex<Option<String>>,
+    cache_dir: PathBuf,
 }
 
 impl ClipboardService {
     pub fn new(
         adapter: Box<dyn ClipboardAdapter>,
         paste_adapter: Box<dyn PasteAdapter>,
+        cache_dir: PathBuf,
     ) -> Self {
         Self {
             adapter,
             paste_adapter,
             paused: AtomicBool::new(false),
             last_written_hash: Mutex::new(None),
+            cache_dir,
         }
     }
 
@@ -45,6 +50,11 @@ impl ClipboardService {
         self.paused.load(Ordering::Acquire)
     }
 
+    fn is_last_written(&self, hash: &str) -> bool {
+        let last_written = self.last_written_hash.lock().unwrap();
+        last_written.as_deref() == Some(hash)
+    }
+
     /// Reads the system clipboard and records the content if it's new.
     /// Returns the recorded item, or None if nothing was recorded.
     pub fn record_if_new(
@@ -56,58 +66,104 @@ impl ClipboardService {
             return Ok(None);
         }
 
-        let mut content = match self.adapter.read_text()? {
-            Some(text) if !text.trim().is_empty() => text,
-            _ => return Ok(None),
-        };
+        let now = Utc::now();
+        let repository = ClipboardRepository::new(connection);
 
-        // Length check
-        let char_count = content.chars().count();
-        if char_count > settings.max_text_length {
-            content = content.chars().take(settings.max_text_length).collect();
-        }
+        // --- Try text first ---
+        if let Some(mut content) = self.adapter.read_text()? {
+            let trimmed = content.trim().to_string();
+            if !trimmed.is_empty() {
+                // Length check
+                let char_count = trimmed.chars().count();
+                if char_count > settings.max_text_length {
+                    content = trimmed.chars().take(settings.max_text_length).collect();
+                } else {
+                    content = trimmed;
+                }
 
-        // Sensitive keyword check
-        if omni_core::validation::contains_sensitive_keyword(&content, &settings.sensitive_keywords) {
-            debug!("clipboard content matched sensitive keyword, skipping");
-            return Ok(None);
-        }
+                // Sensitive keyword check
+                if omni_core::validation::contains_sensitive_keyword(&content, &settings.sensitive_keywords) {
+                    debug!("clipboard content matched sensitive keyword, skipping");
+                    return Ok(None);
+                }
 
-        let content_hash = hash_sha256(&content);
+                let content_hash = hash_sha256(&content);
 
-        // Skip if this is content we just wrote to the clipboard
-        {
-            let last_written = self.last_written_hash.lock().unwrap();
-            if last_written.as_ref() == Some(&content_hash) {
-                debug!("skipping self-written clipboard content");
-                return Ok(None);
+                // Skip if this is content we just wrote to the clipboard
+                if self.is_last_written(&content_hash) {
+                    return Ok(None);
+                }
+
+                // Check if this content already exists
+                if let Some(mut existing) = repository.find_by_hash(&content_hash)? {
+                    existing.use_count += 1;
+                    existing.updated_at = now;
+                    existing.last_used_at = Some(now);
+                    repository.upsert(&existing)?;
+                    debug!(id = %existing.id, use_count = existing.use_count, "updated existing clipboard item");
+                    return Ok(Some(existing));
+                }
+
+                // New text item
+                let content_type = detect_content_type(&content);
+                let preview = generate_preview(&content);
+                let id = generate_id();
+
+                let item = ClipboardItem {
+                    id,
+                    content_type,
+                    content,
+                    content_hash,
+                    preview,
+                    image_path: None,
+                    source_app: None,
+                    is_favorite: false,
+                    created_at: now,
+                    updated_at: now,
+                    last_used_at: Some(now),
+                    use_count: 1,
+                };
+
+                repository.upsert(&item)?;
+                debug!(id = %item.id, "recorded new clipboard item");
+                return Ok(Some(item));
             }
         }
 
-        let repository = ClipboardRepository::new(connection);
-        let now = Utc::now();
+        // --- Text empty, try image ---
+        let image_data = match self.adapter.read_image()? {
+            Some(data) if !data.is_empty() => data,
+            _ => return Ok(None),
+        };
 
-        // Check if this content already exists
-        if let Some(mut existing) = repository.find_by_hash(&content_hash)? {
+        let image_hash = hash_bytes(&image_data);
+
+        // Skip self-written image
+        if self.is_last_written(&image_hash) {
+            return Ok(None);
+        }
+
+        // Check existing
+        if let Some(mut existing) = repository.find_by_hash(&image_hash)? {
             existing.use_count += 1;
             existing.updated_at = now;
             existing.last_used_at = Some(now);
             repository.upsert(&existing)?;
-            debug!(id = %existing.id, use_count = existing.use_count, "updated existing clipboard item");
+            debug!(id = %existing.id, use_count = existing.use_count, "updated existing clipboard image");
             return Ok(Some(existing));
         }
 
-        // New item
-        let content_type = detect_content_type(&content);
-        let preview = generate_preview(&content);
-        let id = generate_id();
+        // Save image to cache
+        let image_path = save_clipboard_image(&image_data, &self.cache_dir, &image_hash)?;
 
+        let id = generate_id();
         let item = ClipboardItem {
             id,
-            content_type,
-            content,
-            content_hash,
-            preview,
+            content_type: ClipboardContentType::Image,
+            content: image_hash.clone(),
+            content_hash: image_hash,
+            preview: "[图片]".to_string(),
+            image_path: Some(image_path),
             source_app: None,
             is_favorite: false,
             created_at: now,
@@ -117,7 +173,7 @@ impl ClipboardService {
         };
 
         repository.upsert(&item)?;
-        debug!(id = %item.id, "recorded new clipboard item");
+        debug!(id = %item.id, "recorded new clipboard image");
 
         Ok(Some(item))
     }
@@ -140,10 +196,21 @@ impl ClipboardService {
     pub fn copy_item(&self, connection: &Connection, item_id: &str) -> AppResult<ClipboardItem> {
         let item = self.find_item_or_error(connection, item_id)?;
 
-        self.adapter.write_text(&item.content)?;
+        if item.content_type == ClipboardContentType::Image {
+            // 图片项：从缓存文件读取并写入系统剪切板
+            if let Some(ref img_path) = item.image_path {
+                let image_data = std::fs::read(img_path)
+                    .map_err(|e| AppError::platform(format!("读取缓存图片失败：{e}")))?;
+                self.adapter.write_image(&image_data)?;
+            } else {
+                return Err(AppError::platform("图片项缺少缓存文件路径"));
+            }
+        } else {
+            self.adapter.write_text(&item.content)?;
+        }
 
         // Mark as self-written to avoid re-recording
-        let hash = hash_sha256(&item.content);
+        let hash = item.content_hash.clone();
         {
             let mut last_written = self.last_written_hash.lock().unwrap();
             *last_written = Some(hash);
@@ -186,6 +253,14 @@ impl ClipboardService {
 
     pub fn delete_item(&self, connection: &Connection, item_id: &str) -> AppResult<()> {
         let repository = ClipboardRepository::new(connection);
+        // 先查找图片路径以便删除缓存文件
+        if let Ok(item) = repository.list_recent(1000) {
+            if let Some(found) = item.iter().find(|i| i.id == item_id) {
+                if let Some(ref img_path) = found.image_path {
+                    let _ = std::fs::remove_file(img_path);
+                }
+            }
+        }
         repository.delete_by_id(item_id)?;
         debug!(id = %item_id, "deleted clipboard item");
         Ok(())
@@ -302,6 +377,22 @@ fn generate_id() -> String {
         .unwrap_or_default()
         .as_nanos();
     format!("clip_{nanos:x}")
+}
+
+/// 保存剪切板图片字节到缓存目录，返回保存后的文件路径。
+fn save_clipboard_image(data: &[u8], cache_dir: &std::path::Path, hash: &str) -> AppResult<String> {
+    let filename = format!("{hash}.png");
+    let output_path = cache_dir.join(&filename);
+
+    if output_path.exists() {
+        return Ok(output_path.to_string_lossy().into_owned());
+    }
+
+    std::fs::write(&output_path, data).map_err(|e| {
+        AppError::platform(format!("保存剪切板图片缓存失败：{e}"))
+    })?;
+
+    Ok(output_path.to_string_lossy().into_owned())
 }
 
 fn resolve_time_range(range: &str) -> Option<String> {

@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use omni_core::{AppError, AppResult};
+use tracing::warn;
 
 use crate::traits::{
     AppLauncher, AppMetadata, AppMetadataReader, ClipboardAdapter, HotkeyAdapter,
@@ -73,13 +74,137 @@ impl ClipboardAdapter for LinuxClipboardAdapter {
         result.map_err(|e| AppError::platform(format!("写入剪切板失败：{e}")))
     }
 
+    fn read_image(&self) -> AppResult<Option<Vec<u8>>> {
+        let result = if Self::is_wayland() {
+            read_image_with_wl_paste().or_else(|_| read_image_with_xclip())
+        } else {
+            read_image_with_xclip().or_else(|_| read_image_with_wl_paste())
+        };
+        result.or_else(|e| {
+            warn!("Linux 读取剪切板图片失败：{e}");
+            Err(e)
+        })
+    }
+
+    fn write_image(&self, data: &[u8]) -> AppResult<()> {
+        let result = if Self::is_wayland() {
+            write_image_with_wl_copy(data).or_else(|e| write_image_with_xclip(data).map_err(|_| e))
+        } else {
+            write_image_with_xclip(data).or_else(|e| write_image_with_wl_copy(data).map_err(|_| e))
+        };
+        result.map_err(|e| AppError::platform(format!("写入剪切板图片失败：{e}")))
+    }
+
     fn current_change_token(&self) -> AppResult<Option<String>> {
-        // 计算剪切板内容的哈希值作为变更检测令牌
-        let content = self.read_text()?;
+        // 同时检测文本和图片变更，避免仅复制图片时 token 不变导致漏记录
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        content.hash(&mut hasher);
-        let hash = hasher.finish();
-        Ok(Some(format!("clipboard:{hash:x}")))
+
+        let text = self.read_text().unwrap_or(None);
+        text.hash(&mut hasher);
+
+        let image: Option<Vec<u8>> = match self.read_image() {
+            Ok(Some(data)) => Some(data),
+            _ => None,
+        };
+        image.hash(&mut hasher);
+
+        Ok(Some(format!("clipboard:{:x}", hasher.finish())))
+    }
+}
+
+// ---------------------------------------------------------------
+// Linux Image Clipboard Helpers
+// ---------------------------------------------------------------
+
+fn read_image_with_wl_paste() -> AppResult<Option<Vec<u8>>> {
+    // Try PNG first — most compositors offer this
+    let output = Command::new("wl-paste")
+        .args(["--type", "image/png"])
+        .output()
+        .map_err(|e| AppError::platform(format!("执行 wl-paste 失败：{e}")))?;
+    if output.status.success() && !output.stdout.is_empty() {
+        return Ok(Some(output.stdout));
+    }
+    // Fallback to BMP
+    let output = Command::new("wl-paste")
+        .args(["--type", "image/bmp"])
+        .output()
+        .map_err(|e| AppError::platform(format!("执行 wl-paste 失败：{e}")))?;
+    if output.status.success() && !output.stdout.is_empty() {
+        return bmp_to_png_bytes(&output.stdout);
+    }
+    Ok(None)
+}
+
+fn read_image_with_xclip() -> AppResult<Option<Vec<u8>>> {
+    // Try PNG first — xclip can do on-the-fly conversion
+    let output = Command::new("xclip")
+        .args(["-o", "-selection", "clipboard", "-t", "image/png"])
+        .output()
+        .map_err(|e| AppError::platform(format!("执行 xclip 失败：{e}")))?;
+    if output.status.success() && !output.stdout.is_empty() {
+        return Ok(Some(output.stdout));
+    }
+    // Fallback to BMP
+    let output = Command::new("xclip")
+        .args(["-o", "-selection", "clipboard", "-t", "image/bmp"])
+        .output()
+        .map_err(|e| AppError::platform(format!("执行 xclip 失败：{e}")))?;
+    if output.status.success() && !output.stdout.is_empty() {
+        return bmp_to_png_bytes(&output.stdout);
+    }
+    Ok(None)
+}
+
+/// Decode BMP bytes and re-encode as PNG.
+fn bmp_to_png_bytes(data: &[u8]) -> AppResult<Option<Vec<u8>>> {
+    let img = image::load_from_memory(data)
+        .map_err(|e| AppError::platform(format!("解码剪切板 BMP 图片失败：{e}")))?;
+    let mut png_buf = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut png_buf), image::ImageFormat::Png)
+        .map_err(|e| AppError::platform(format!("转换剪切板图片至 PNG 失败：{e}")))?;
+    Ok(Some(png_buf))
+}
+
+fn write_image_with_wl_copy(data: &[u8]) -> Result<(), String> {
+    let mut child = Command::new("wl-copy")
+        .args(["--type", "image/png"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("执行 wl-copy 失败：{e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(data)
+            .map_err(|e| format!("写入 wl-copy 管道失败：{e}"))?;
+    }
+    let status = child
+        .wait()
+        .map_err(|e| format!("等待 wl-copy 失败：{e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("wl-copy 写入图片失败".to_string())
+    }
+}
+
+fn write_image_with_xclip(data: &[u8]) -> Result<(), String> {
+    let mut child = Command::new("xclip")
+        .args(["-selection", "clipboard", "-t", "image/png"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("执行 xclip 失败：{e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(data)
+            .map_err(|e| format!("写入 xclip 管道失败：{e}"))?;
+    }
+    let status = child
+        .wait()
+        .map_err(|e| format!("等待 xclip 失败：{e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("xclip 写入图片失败".to_string())
     }
 }
 

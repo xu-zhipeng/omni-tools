@@ -1,5 +1,5 @@
 // --- Enums ---
-export type ClipboardContentType = 'text' | 'url' | 'code';
+export type ClipboardContentType = 'text' | 'url' | 'code' | 'image';
 
 export type SearchResultType = 'clipboard' | 'quick_link' | 'app_shortcut';
 
@@ -22,6 +22,7 @@ export interface ClipboardItem {
   content: string;
   content_hash: string;
   preview: string;
+  image_path: string | null;
   source_app: string | null;
   is_favorite: boolean;
   created_at: string;

@@ -41,6 +41,13 @@ pub fn icon_cache_dir() -> AppResult<PathBuf> {
     Ok(dir)
 }
 
+pub fn clipboard_image_cache_dir() -> AppResult<PathBuf> {
+    let dir = data_dir()?.join("clipboard_images");
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| AppError::platform(format!("创建剪切板图片缓存目录失败：{error}")))?;
+    Ok(dir)
+}
+
 pub fn open_in_memory_database() -> AppResult<Connection> {
     let connection = Connection::open_in_memory().map_err(map_rusqlite_error)?;
     configure_connection(&connection)?;

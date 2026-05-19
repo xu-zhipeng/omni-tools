@@ -7,6 +7,7 @@ pub enum ClipboardContentType {
     Text,
     Url,
     Code,
+    Image,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,6 +17,7 @@ pub struct ClipboardItem {
     pub content: String,
     pub content_hash: String,
     pub preview: String,
+    pub image_path: Option<String>,
     pub source_app: Option<String>,
     pub is_favorite: bool,
     pub created_at: DateTime<Utc>,

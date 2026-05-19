@@ -32,6 +32,22 @@ fn shell_exec_failed(result: isize) -> bool {
     result <= 32
 }
 
+/// DIB 文件头（BITMAPINFOHEADER），用于剪切板图片 CF_DIB 格式解析。
+#[repr(C)]
+struct BITMAPINFOHEADER {
+    bi_size: u32,
+    bi_width: i32,
+    bi_height: i32,
+    bi_planes: u16,
+    bi_bit_count: u16,
+    bi_compression: u32,
+    bi_size_image: u32,
+    bi_x_pels_per_meter: i32,
+    bi_y_pels_per_meter: i32,
+    bi_clr_used: u32,
+    bi_clr_important: u32,
+}
+
 // ---------------------------------------------------------------------------
 // 1. WindowsUrlOpener — 使用 Win32 ShellExecuteW 打开系统默认浏览器
 // ---------------------------------------------------------------------------
@@ -262,6 +278,141 @@ impl ClipboardAdapter for WindowsClipboardAdapter {
             Ok(Some(format!("clipboard:{}", seq)))
         }
     }
+
+    fn read_image(&self) -> AppResult<Option<Vec<u8>>> {
+        use windows::Win32::Foundation::{HGLOBAL, HWND};
+        use windows::Win32::System::DataExchange::{
+            GetClipboardData, OpenClipboard,
+        };
+        use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock, GlobalSize};
+
+        const CF_DIB: u32 = 8;
+
+        const BMP_HEADER_SIZE: u32 = 14;
+
+        unsafe {
+            if OpenClipboard(HWND::default()).is_err() {
+                return Err(AppError::platform("打开剪切板失败"));
+            }
+            let _guard = CloseGuard;
+
+            let handle = match GetClipboardData(CF_DIB) {
+                Ok(h) if !h.is_invalid() => h,
+                _ => return Ok(None),
+            };
+            let global = HGLOBAL(handle.0);
+            let ptr = GlobalLock(global);
+            if ptr.is_null() {
+                return Ok(None);
+            }
+            let size = GlobalSize(global);
+            let dib_slice = std::slice::from_raw_parts(ptr as *const u8, size);
+
+            // 从 DIB 头获取 biSize（判断 DIB 头大小，是否有调色板）
+            let dib = &*(ptr as *const BITMAPINFOHEADER);
+            let off_bits = BMP_HEADER_SIZE + dib.biSize;
+
+            // 拼接 BMP 文件头使 image crate 可以解码
+            let total_size = BMP_HEADER_SIZE + size;
+            let mut bmp_data = Vec::with_capacity(total_size as usize);
+            bmp_data.extend_from_slice(b"BM");
+            bmp_data.extend_from_slice(&total_size.to_le_bytes());
+            bmp_data.extend_from_slice(&[0u8; 4]); // reserved
+            bmp_data.extend_from_slice(&off_bits.to_le_bytes());
+            bmp_data.extend_from_slice(dib_slice);
+
+            GlobalUnlock(global).ok();
+
+            let img = image::load_from_memory(&bmp_data)
+                .map_err(|e| AppError::platform(format!("剪切板图片解码失败：{e}")))?;
+            let mut png_buf = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut png_buf, image::ImageFormat::Png)
+                .map_err(|e| AppError::platform(format!("PNG 编码失败：{e}")))?;
+            Ok(Some(png_buf.into_inner()))
+        }
+    }
+
+    fn write_image(&self, data: &[u8]) -> AppResult<()> {
+        use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND};
+        use windows::Win32::System::DataExchange::{
+            EmptyClipboard, OpenClipboard, SetClipboardData,
+        };
+        use windows::Win32::System::Memory::{
+            GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+        };
+
+        const CF_DIB: u32 = 8;
+
+        unsafe {
+            let img = image::load_from_memory(data)
+                .map_err(|e| AppError::platform(format!("图片解码失败：{e}")))?;
+            let rgba = img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            let w = w as i32;
+            let h = h as i32;
+
+            // DIB 使用 BGRA 顺序，且为 bottom-up 布局
+            let row_size = ((w * 32 + 31) / 32 * 4) as usize;
+            let mut bgra_pixels = vec![0u8; row_size * h as usize];
+
+            for y in 0..h {
+                for x in 0..w {
+                    let src = ((y * w + x) as usize) * 4;
+                    // DIB bottom-up: 最后一行在内存开头
+                    let dst = ((h - 1 - y) as usize) * row_size + (x as usize) * 4;
+                    bgra_pixels[dst] = rgba[src + 2];     // B
+                    bgra_pixels[dst + 1] = rgba[src + 1]; // G
+                    bgra_pixels[dst + 2] = rgba[src];     // R
+                    bgra_pixels[dst + 3] = rgba[src + 3]; // A
+                }
+            }
+
+            // 构建 DIB: BITMAPINFOHEADER + 像素数据
+            let mut dib = Vec::new();
+            dib.extend_from_slice(&40u32.to_le_bytes()); // biSize
+            dib.extend_from_slice(&w.to_le_bytes());     // biWidth
+            dib.extend_from_slice(&h.to_le_bytes());     // biHeight (bottom-up)
+            dib.extend_from_slice(&1u16.to_le_bytes());  // biPlanes
+            dib.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
+            dib.extend_from_slice(&0u32.to_le_bytes());  // biCompression (BI_RGB)
+            dib.extend_from_slice(&0u32.to_le_bytes());  // biSizeImage
+            dib.extend_from_slice(&0i32.to_le_bytes());  // biXPelsPerMeter
+            dib.extend_from_slice(&0i32.to_le_bytes());  // biYPelsPerMeter
+            dib.extend_from_slice(&0u32.to_le_bytes());  // biClrUsed
+            dib.extend_from_slice(&0u32.to_le_bytes());  // biClrImportant
+            dib.extend_from_slice(&bgra_pixels);
+
+            if OpenClipboard(HWND::default()).is_err() {
+                return Err(AppError::platform("打开剪切板失败"));
+            }
+            let _guard = CloseGuard;
+            let _ = EmptyClipboard();
+
+            let global = match GlobalAlloc(GMEM_MOVEABLE, dib.len()) {
+                Ok(h) => h,
+                Err(_) => return Err(AppError::platform("分配全局内存失败")),
+            };
+
+            let ptr = GlobalLock(global);
+            if ptr.is_null() {
+                GlobalFree(global).ok();
+                return Err(AppError::platform("锁定全局内存失败"));
+            }
+
+            std::ptr::copy_nonoverlapping(dib.as_ptr(), ptr as *mut u8, dib.len());
+            GlobalUnlock(global).ok();
+
+            match SetClipboardData(CF_DIB, HANDLE(global.0)) {
+                Ok(_) => Ok(()),
+                Err(e) => {
+                    GlobalFree(global).ok();
+                    Err(AppError::platform(format!(
+                        "设置剪切板图片失败：{e}"
+                    )))
+                }
+            }
+        }
+    }
 }
 
 /// RAII：`CloseClipboard` 守卫，离开作用域时自动关闭剪切板。
@@ -348,7 +499,7 @@ fn try_read_version_info(path: &str) -> Option<String> {
             size,
             buffer.as_mut_ptr() as *mut _,
         )
-        .is_err()
+            .is_err()
         {
             return None;
         }
@@ -364,7 +515,7 @@ fn try_read_version_info(path: &str) -> Option<String> {
             &mut lang_ptr,
             &mut lang_len,
         )
-        .as_bool()
+            .as_bool()
             && lang_len > 0
         {
             let lang = *(lang_ptr as *const u32);
@@ -388,7 +539,7 @@ fn try_read_version_info(path: &str) -> Option<String> {
                     &mut value_ptr,
                     &mut value_len,
                 )
-                .as_bool()
+                    .as_bool()
                     && !value_ptr.is_null()
                     && value_len > 0
                 {

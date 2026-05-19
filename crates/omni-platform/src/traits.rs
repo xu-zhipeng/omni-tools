@@ -1,4 +1,4 @@
-use omni_core::AppResult;
+use omni_core::{AppError, AppResult};
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -23,6 +23,12 @@ pub struct AppMetadata {
 pub trait ClipboardAdapter: Send + Sync {
     fn read_text(&self) -> AppResult<Option<String>>;
     fn write_text(&self, text: &str) -> AppResult<()>;
+    fn read_image(&self) -> AppResult<Option<Vec<u8>>> {
+        Err(AppError::platform("当前平台暂未实现剪切板图片读取"))
+    }
+    fn write_image(&self, _data: &[u8]) -> AppResult<()> {
+        Err(AppError::platform("当前平台暂未实现剪切板图片写入"))
+    }
     fn current_change_token(&self) -> AppResult<Option<String>>;
 }
 

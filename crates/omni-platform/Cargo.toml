@@ -19,10 +19,12 @@ objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = { version = "0.3", features = ["block2"] }
 block2 = "0.6"
+image.workspace = true
 
 # Linux 平台适配（仅 Linux 目标编译）
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5", features = ["blocking"] }
+image.workspace = true
 
 # Windows 平台适配（仅 Windows 目标编译）
 [target.'cfg(windows)'.dependencies]
