@@ -143,7 +143,6 @@ export interface ClipboardSettings {
   max_records: number;
   retention_days: number;
   max_text_length: number;
-  sensitive_keywords: string[];
   ignored_apps: string[];
 }
 

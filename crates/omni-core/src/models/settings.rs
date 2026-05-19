@@ -105,7 +105,6 @@ pub struct ClipboardSettings {
     pub max_records: u32,
     pub retention_days: u32,
     pub max_text_length: usize,
-    pub sensitive_keywords: Vec<String>,
     pub ignored_apps: Vec<String>,
     /// 已废弃，始终为 true
     #[serde(default = "default_true")]
@@ -123,12 +122,6 @@ impl Default for ClipboardSettings {
             max_records: 500,
             retention_days: 30,
             max_text_length: 10_000,
-            sensitive_keywords: vec![
-                "password".to_string(),
-                "token".to_string(),
-                "secret".to_string(),
-                "private key".to_string(),
-            ],
             ignored_apps: Vec::new(),
             auto_paste: false,
         }

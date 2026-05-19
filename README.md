@@ -173,8 +173,80 @@ target/release/bundle/
 
 ## 一句话结论
 
-- **`cargo build --release`**：得到的是可执行文件，适合开发/自测运行  
+- **`cargo build --release`**：得到的是可执行文件，适合开发/自测运行
 - **`pnpm tauri build`**：得到的是可分发、可安装的桌面包
+
+## 数据存储与系统权限
+
+### 数据存储路径
+
+所有数据存储在应用本地数据目录下各平台不同：
+
+| 平台 | 路径 |
+|------|------|
+| **macOS** | `~/Library/Application Support/com.omni.Omni Tools/` |
+| **Linux** | `~/.local/share/omni-tools/` |
+| **Windows** | `C:\Users\<用户名>\AppData\Local\omni\Omni Tools\data\` |
+
+#### 数据库
+
+```
+{data_dir}/omni-tools.db
+```
+
+包含剪切板历史、快速链接、应用快捷键、应用设置等全部持久化数据。
+
+#### 图片缓存
+
+```
+{data_dir}/clipboard_images/
+```
+
+剪切板图片以 PNG 格式缓存于此，文件名格式为 `{sha256_hash}.png`。
+
+#### 图标缓存
+
+```
+{data_dir}/icons/
+```
+
+应用图标缓存目录。
+
+### 日志
+
+日志使用 Rust `tracing` 框架输出到 **stderr**，打包后不直接显示。可通过终端手动启动查看：
+
+```bash
+# macOS 打包后查看日志
+/Applications/Omni\ Tools.app/Contents/MacOS/omni-tools-desktop 2>&1
+
+# 带关键字过滤
+/Applications/Omni\ Tools.app/Contents/MacOS/omni-tools-desktop 2>&1 | grep -i clip
+
+# 保存到文件
+/Applications/Omni\ Tools.app/Contents/MacOS/omni-tools-desktop 2> /tmp/omni.log
+```
+
+调试模式下日志直接输出到终端：
+```bash
+cargo tauri dev
+```
+
+### 系统权限
+
+| 功能 | macOS | Linux | Windows |
+|------|-------|-------|---------|
+| **剪切板读取/写入** | 无需额外权限（NSPasteboard API） | 需安装 `wl-paste`/`wl-copy`（Wayland）或 `xclip`（X11） | 无需额外权限 |
+| **自动粘贴** | 需要**辅助功能权限**（System Settings → Privacy & Security → Accessibility） | 需安装 `ydotool`、`xdotool` 或 `wtype` | 无需额外权限 |
+| **全局快捷键** | 需要**辅助功能权限** | 需安装 `ydotool` 或 `xdotool` | 无需额外权限 |
+
+#### macOS 辅助功能权限
+
+如需使用自动粘贴或全局快捷键功能，需在系统设置中授予权限：
+
+1. 打开 **System Settings** → **Privacy & Security** → **Accessibility**
+2. 点击 + 添加 `Omni Tools.app`
+3. 如果重新打包过应用，可能需要重新授权
 
 ## 相关文档
 

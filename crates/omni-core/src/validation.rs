@@ -43,15 +43,6 @@ pub fn validate_text_length(field: &'static str, value: &str, max_length: usize)
     Ok(())
 }
 
-pub fn contains_sensitive_keyword(content: &str, keywords: &[String]) -> bool {
-    let normalized_content = content.to_ascii_lowercase();
-    keywords
-        .iter()
-        .map(|keyword| keyword.trim().to_ascii_lowercase())
-        .filter(|keyword| !keyword.is_empty())
-        .any(|keyword| normalized_content.contains(&keyword))
-}
-
 pub fn validate_hotkey_format(input: &str) -> AppResult<()> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -101,7 +92,7 @@ pub fn validate_app_target(app_path: Option<&str>, app_identifier: Option<&str>)
 #[cfg(test)]
 mod tests {
     use super::{
-        contains_sensitive_keyword, normalize_url, validate_hotkey_format, validate_text_length,
+        normalize_url, validate_hotkey_format, validate_text_length,
     };
 
     #[test]
@@ -114,15 +105,6 @@ mod tests {
     fn should_keep_existing_http_scheme() {
         let normalized = normalize_url("http://example.com").expect("url should stay valid");
         assert_eq!(normalized, "http://example.com");
-    }
-
-    #[test]
-    fn should_detect_sensitive_keyword_case_insensitively() {
-        let matched = contains_sensitive_keyword(
-            "Authorization Token: abc123",
-            &["token".to_string(), "password".to_string()],
-        );
-        assert!(matched);
     }
 
     #[test]

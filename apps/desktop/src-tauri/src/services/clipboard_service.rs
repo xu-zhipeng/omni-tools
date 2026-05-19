@@ -56,7 +56,8 @@ impl ClipboardService {
     }
 
     /// Reads the system clipboard and records the content if it's new.
-    /// Returns the recorded item, or None if nothing was recorded.
+    /// 先处理文本（仅新文本直接返回以避免双记录），
+    /// 再处理图片（确保截图的图片不被残留文本阻塞）。
     pub fn record_if_new(
         &self,
         connection: &Connection,
@@ -70,6 +71,8 @@ impl ClipboardService {
         let repository = ClipboardRepository::new(connection);
 
         // --- Try text first ---
+        let mut recorded_text = None::<ClipboardItem>;
+
         if let Some(mut content) = self.adapter.read_text()? {
             let trimmed = content.trim().to_string();
             if !trimmed.is_empty() {
@@ -81,66 +84,61 @@ impl ClipboardService {
                     content = trimmed;
                 }
 
-                // Sensitive keyword check
-                if omni_core::validation::contains_sensitive_keyword(&content, &settings.sensitive_keywords) {
-                    debug!("clipboard content matched sensitive keyword, skipping");
-                    return Ok(None);
-                }
-
                 let content_hash = hash_sha256(&content);
 
-                // Skip if this is content we just wrote to the clipboard
-                if self.is_last_written(&content_hash) {
-                    return Ok(None);
+                // 自写内容 → 不记录文本，继续检查图片
+                if !self.is_last_written(&content_hash) {
+                    // 检查是否已存在
+                    if let Some(mut existing) = repository.find_by_hash(&content_hash)? {
+                        existing.use_count += 1;
+                        existing.updated_at = now;
+                        existing.last_used_at = Some(now);
+                        repository.upsert(&existing)?;
+                        debug!(id = %existing.id, use_count = existing.use_count, "updated existing clipboard item");
+                        recorded_text = Some(existing);
+                    } else {
+                        // 新文本 → 记录并直接返回（一次 clipboard 变化最多一条记录）
+                        let content_type = detect_content_type(&content);
+                        let preview = generate_preview(&content);
+                        let id = generate_id();
+
+                        let item = ClipboardItem {
+                            id,
+                            content_type,
+                            content,
+                            content_hash,
+                            preview,
+                            image_path: None,
+                            source_app: None,
+                            is_favorite: false,
+                            created_at: now,
+                            updated_at: now,
+                            last_used_at: Some(now),
+                            use_count: 1,
+                        };
+
+                        repository.upsert(&item)?;
+                        debug!(id = %item.id, "recorded new clipboard item");
+                        return Ok(Some(item));
+                    }
                 }
-
-                // Check if this content already exists
-                if let Some(mut existing) = repository.find_by_hash(&content_hash)? {
-                    existing.use_count += 1;
-                    existing.updated_at = now;
-                    existing.last_used_at = Some(now);
-                    repository.upsert(&existing)?;
-                    debug!(id = %existing.id, use_count = existing.use_count, "updated existing clipboard item");
-                    return Ok(Some(existing));
-                }
-
-                // New text item
-                let content_type = detect_content_type(&content);
-                let preview = generate_preview(&content);
-                let id = generate_id();
-
-                let item = ClipboardItem {
-                    id,
-                    content_type,
-                    content,
-                    content_hash,
-                    preview,
-                    image_path: None,
-                    source_app: None,
-                    is_favorite: false,
-                    created_at: now,
-                    updated_at: now,
-                    last_used_at: Some(now),
-                    use_count: 1,
-                };
-
-                repository.upsert(&item)?;
-                debug!(id = %item.id, "recorded new clipboard item");
-                return Ok(Some(item));
             }
         }
 
-        // --- Text empty, try image ---
+        // --- Try image ---
         let image_data = match self.adapter.read_image()? {
             Some(data) if !data.is_empty() => data,
-            _ => return Ok(None),
+            _ => {
+                // 没有图片，返回文本记录结果（可能有已更新的重复文本，也可能 None）
+                return Ok(recorded_text);
+            }
         };
 
         let image_hash = hash_bytes(&image_data);
 
         // Skip self-written image
         if self.is_last_written(&image_hash) {
-            return Ok(None);
+            return Ok(recorded_text);
         }
 
         // Check existing
