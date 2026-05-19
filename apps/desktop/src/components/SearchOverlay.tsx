@@ -48,17 +48,9 @@ function formatTime(iso: string | null): string {
   return `${days}天前`;
 }
 
-async function minimizeWindow() {
-  try {
-    await getCurrentWindow().minimize();
-  } catch {
-    // Tauri API not available (dev browser)
-  }
-}
-
 export default function SearchOverlay({
-  defaultScope: propScope,
-}: Props) {
+                                        defaultScope: propScope,
+                                      }: Props) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -71,25 +63,25 @@ export default function SearchOverlay({
   // 加载设置中的默认搜索范围
   useEffect(() => {
     getSettings()
-      .then((s) => setDefaultScope(s.search.default_scope))
-      .catch(() => {});
+        .then((s) => setDefaultScope(s.search.default_scope))
+        .catch(() => {});
   }, []);
 
   const doSearch = useCallback(
-    async (q: string) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await searchAll(q, defaultScope);
-        setResults(res);
-        setSelectedIndex(0);
-      } catch (e: any) {
-        setError(typeof e === "string" ? e : e?.message || "搜索失败");
-      } finally {
-        setLoading(false);
-      }
-    },
-    [defaultScope],
+      async (q: string) => {
+        setLoading(true);
+        setError(null);
+        try {
+          const res = await searchAll(q, defaultScope);
+          setResults(res);
+          setSelectedIndex(0);
+        } catch (e: any) {
+          setError(typeof e === "string" ? e : e?.message || "搜索失败");
+        } finally {
+          setLoading(false);
+        }
+      },
+      [defaultScope],
   );
 
   useEffect(() => {
@@ -106,25 +98,6 @@ export default function SearchOverlay({
 
   useEffect(() => {
     inputRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    const handleKey = async (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        try {
-          const settings = await getSettings();
-          if (settings.close_behavior === "hide_to_tray") {
-            await getCurrentWindow().hide();
-            return;
-          }
-        } catch {
-          // 设置加载失败，回退到最小化
-        }
-        minimizeWindow();
-      }
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
   }, []);
 
   const handleKeyDown = async (e: React.KeyboardEvent) => {
@@ -173,7 +146,7 @@ export default function SearchOverlay({
   }, {});
 
   const sortedGroupEntries = Object.entries(grouped).sort(
-    (a, b) => typeOrder.indexOf(a[0]) - typeOrder.indexOf(b[0]),
+      (a, b) => typeOrder.indexOf(a[0]) - typeOrder.indexOf(b[0]),
   );
 
   // 构建展示顺序的扁平列表，确保视觉选中与执行取到的是同一项
@@ -183,121 +156,121 @@ export default function SearchOverlay({
   let flatIndex = -1;
 
   return (
-    <div className="flex flex-col h-full bg-background">
-      {/* Search Input */}
-      <div className="px-4 pt-4 pb-3">
-        <div className="flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-card border border-border shadow-sm transition-shadow duration-150 has-[:focus]:shadow-md has-[:focus]:border-primary">
-          <Search className="w-5 h-5 text-muted shrink-0" />
-          <input
-            ref={inputRef}
-            className="flex-1 bg-transparent text-base outline-none focus-visible:outline-none border-0 p-0 text-foreground placeholder:text-muted"
-            placeholder="搜索剪切板、网页快开、应用..."
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-          <span className="text-[11px] text-muted px-2 py-1 rounded-lg bg-surface/60">
-            esc 最小化
+      <div className="flex flex-col h-full bg-background">
+        {/* Search Input */}
+        <div className="px-4 pt-4 pb-3">
+          <div className="flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-card border border-border shadow-sm transition-shadow duration-150 has-[:focus]:shadow-md has-[:focus]:border-primary">
+            <Search className="w-5 h-5 text-muted shrink-0" />
+            <input
+                ref={inputRef}
+                className="flex-1 bg-transparent text-base outline-none focus-visible:outline-none border-0 p-0 text-foreground placeholder:text-muted"
+                placeholder="搜索剪切板、网页快开、应用..."
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={handleKeyDown}
+            />
+            <span className="text-[11px] text-muted px-2 py-1 rounded-lg bg-surface/60">
+            esc 关闭
           </span>
+          </div>
         </div>
-      </div>
 
-      {/* Loading / Error */}
-      {loading && <div className="px-5 py-3 text-sm text-muted">搜索中...</div>}
-      {error && <div className="px-5 py-3 text-sm text-danger">{error}</div>}
+        {/* Loading / Error */}
+        {loading && <div className="px-5 py-3 text-sm text-muted">搜索中...</div>}
+        {error && <div className="px-5 py-3 text-sm text-danger">{error}</div>}
 
-      {/* Empty state */}
-      {!loading && !error && results.length === 0 && (
-        <div className="flex-1 flex items-center justify-center text-muted text-sm">
-          {query ? "未找到匹配结果" : "暂无数据"}
-        </div>
-      )}
-
-      {/* Results */}
-      {results.length > 0 && (
-        <div className="flex-1 overflow-y-auto px-3 py-2 space-y-2">
-          {sortedGroupEntries.map(([type, items]) => (
-            <div key={type}>
-              <div className="flex items-center gap-2 px-2 py-2 text-xs text-muted font-medium">
-                {typeLabels[type] || type}
-                <span className="text-xs">({items.length})</span>
-              </div>
-              {items.map((item) => {
-                flatIndex++;
-                const Icon = typeIcons[type] || Search;
-                const idx = flatIndex;
-                const isSelected = idx === selectedIndex;
-
-                return (
-                  <div
-                    key={`${item.id}-${type}`}
-                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-colors ${
-                      isSelected
-                        ? "bg-primary text-white border border-transparent"
-                        : "hover:bg-card-hover border border-transparent"
-                    }`}
-                    onClick={() => {
-                      executeClipboardPaste(item);
-                    }}
-                    onDoubleClick={() => {
-                      if (item.result_type === "clipboard") {
-                        executeClipboardPaste(item);
-                      }
-                    }}
-                    onMouseEnter={() => setSelectedIndex(idx)}
-                  >
-                    {item.icon_path && hasImageExt(item.icon_path) ? (
-                      <img
-                        src={convertFileSrc(item.icon_path)}
-                        alt=""
-                        className="w-5 h-5 shrink-0 object-contain rounded"
-                      />
-                    ) : (
-                      <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          isSelected
-                            ? "text-white"
-                            : type === "clipboard"
-                              ? "text-primary"
-                              : type === "quick_link"
-                                ? "text-accent"
-                                : "text-success"
-                        }`}
-                      />
-                    )}
-                    <div className="flex-1 min-w-0">
-                      <div
-                        className={`text-sm truncate ${isSelected ? "text-white" : ""}`}
-                      >
-                        {item.title}
-                      </div>
-                      <div
-                        className={`text-xs truncate ${isSelected ? "text-white/70" : "text-muted"}`}
-                      >
-                        {item.subtitle}
-                      </div>
-                    </div>
-                    <div
-                      className={`text-xs shrink-0 ${isSelected ? "text-white/70" : "text-muted"}`}
-                    >
-                      {formatTime(
-                        item.id.startsWith("clip_") ? item.id.slice(5) : null,
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+        {/* Empty state */}
+        {!loading && !error && results.length === 0 && (
+            <div className="flex-1 flex items-center justify-center text-muted text-sm">
+              {query ? "未找到匹配结果" : "暂无数据"}
             </div>
-          ))}
-        </div>
-      )}
+        )}
 
-      {/* Footer hint */}
-      <div className="flex items-center gap-4 px-5 py-2.5 border-t border-border text-xs text-muted">
-        <span>↑↓ 选择</span>
-        <span>⏎ 执行</span>
-        <span>esc 最小化</span>
+        {/* Results */}
+        {results.length > 0 && (
+            <div className="flex-1 overflow-y-auto px-3 py-2 space-y-2">
+              {sortedGroupEntries.map(([type, items]) => (
+                  <div key={type}>
+                    <div className="flex items-center gap-2 px-2 py-2 text-xs text-muted font-medium">
+                      {typeLabels[type] || type}
+                      <span className="text-xs">({items.length})</span>
+                    </div>
+                    {items.map((item) => {
+                      flatIndex++;
+                      const Icon = typeIcons[type] || Search;
+                      const idx = flatIndex;
+                      const isSelected = idx === selectedIndex;
+
+                      return (
+                          <div
+                              key={`${item.id}-${type}`}
+                              className={`flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-colors ${
+                                  isSelected
+                                      ? "bg-primary text-white border border-transparent"
+                                      : "hover:bg-card-hover border border-transparent"
+                              }`}
+                              onClick={() => {
+                                executeClipboardPaste(item);
+                              }}
+                              onDoubleClick={() => {
+                                if (item.result_type === "clipboard") {
+                                  executeClipboardPaste(item);
+                                }
+                              }}
+                              onMouseEnter={() => setSelectedIndex(idx)}
+                          >
+                            {item.icon_path && hasImageExt(item.icon_path) ? (
+                                <img
+                                    src={convertFileSrc(item.icon_path)}
+                                    alt=""
+                                    className="w-5 h-5 shrink-0 object-contain rounded"
+                                />
+                            ) : (
+                                <Icon
+                                    className={`w-4 h-4 shrink-0 ${
+                                        isSelected
+                                            ? "text-white"
+                                            : type === "clipboard"
+                                                ? "text-primary"
+                                                : type === "quick_link"
+                                                    ? "text-accent"
+                                                    : "text-success"
+                                    }`}
+                                />
+                            )}
+                            <div className="flex-1 min-w-0">
+                              <div
+                                  className={`text-sm truncate ${isSelected ? "text-white" : ""}`}
+                              >
+                                {item.title}
+                              </div>
+                              <div
+                                  className={`text-xs truncate ${isSelected ? "text-white/70" : "text-muted"}`}
+                              >
+                                {item.subtitle}
+                              </div>
+                            </div>
+                            <div
+                                className={`text-xs shrink-0 ${isSelected ? "text-white/70" : "text-muted"}`}
+                            >
+                              {formatTime(
+                                  item.id.startsWith("clip_") ? item.id.slice(5) : null,
+                              )}
+                            </div>
+                          </div>
+                      );
+                    })}
+                  </div>
+              ))}
+            </div>
+        )}
+
+        {/* Footer hint */}
+        <div className="flex items-center gap-4 px-5 py-2.5 border-t border-border text-xs text-muted">
+          <span>↑↓ 选择</span>
+          <span>⏎ 执行</span>
+          <span>esc 关闭</span>
+        </div>
       </div>
-    </div>
   );
 }
