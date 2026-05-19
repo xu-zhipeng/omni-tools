@@ -146,7 +146,7 @@ export default function SearchOverlay({
       if (item.result_type === "clipboard") {
         // 剪切板项：先隐藏窗口让焦点回到上一个应用，再执行粘贴
         await getCurrentWindow().hide();
-        await new Promise((r) => setTimeout(r, 80));
+        await new Promise((r) => setTimeout(r, 100));
         await executeSearchResult(item.id, item.result_type, true);
       } else {
         // 非剪切板项：正常执行

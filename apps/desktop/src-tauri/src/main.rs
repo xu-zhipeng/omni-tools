@@ -53,6 +53,13 @@ fn set_hotkey_suppressed(state: State<'_, AppState>, suppressed: bool) {
     state
         .hotkey_suppressed
         .store(suppressed, std::sync::atomic::Ordering::Relaxed);
+    if suppressed {
+        if let Ok(mut t) = state.hotkey_suppressed_since.lock() {
+            *t = Some(std::time::Instant::now());
+        }
+    } else if let Ok(mut t) = state.hotkey_suppressed_since.lock() {
+        *t = None;
+    }
 }
 
 fn main() {
@@ -193,13 +200,30 @@ fn main() {
 }
 
 fn trigger_hotkey_action(handle: &tauri::AppHandle, action: &str) {
-    // 快捷键录制中不触发全局快捷键
     let state = handle.state::<AppState>();
+    // 快捷键录制中不触发全局快捷键；
+    // 同时检测异常：如果 suppressed 被意外残留超过 30s 则自动复位。
     if state
         .hotkey_suppressed
         .load(std::sync::atomic::Ordering::Relaxed)
     {
-        return;
+        let elapsed = state
+            .hotkey_suppressed_since
+            .lock()
+            .ok()
+            .and_then(|t| t.as_ref().map(|start| start.elapsed()));
+        if let Some(d) = elapsed {
+            if d > std::time::Duration::from_secs(30) {
+                tracing::warn!("hotkey_suppressed 已残留 {}s，自动复位", d.as_secs());
+                state
+                    .hotkey_suppressed
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
+            } else {
+                return;
+            }
+        } else {
+            return;
+        }
     }
 
     // 应用启动快捷键：直接在后端启动，不走前端往返，避免 IPC 不可靠导致启动失败
@@ -292,25 +316,16 @@ fn hotkey_listener_loop(
         // 清空可能积压的重载信号
         while reload_rx.try_recv().is_ok() {}
 
-        // 停止旧监听器
-        if let Some(ref stop) = stop_flag {
-            stop.store(true, Ordering::Relaxed);
-            stop_flag = None;
-        }
-
         // 读取当前已注册的快捷键列表
-        let registrations: Vec<(String, String)> = {
-            let state = handle.state::<AppState>();
-            let result = state
-                .hotkey_service
-                .lock()
-                .map_err(|_| "快捷键服务状态异常".to_string())?
-                .registered_hotkeys()
-                .clone()
-                .into_iter()
-                .collect();
-            result
-        };
+        let registrations: Vec<(String, String)> =
+            match handle.state::<AppState>().hotkey_service.lock() {
+                Ok(guard) => guard.registered_hotkeys().clone().into_iter().collect(),
+                Err(_) => {
+                    tracing::error!("快捷键服务状态异常，5s 后重试");
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    continue;
+                }
+            };
 
         if registrations.is_empty() {
             info!("没有配置的全局快捷键，等待配置变更...");
@@ -320,10 +335,23 @@ fn hotkey_listener_loop(
             continue;
         }
 
-        // 启动新监听器
-        let stop = Arc::new(AtomicBool::new(false));
-        let rx = omni_platform::start_hotkey_listener(registrations, stop.clone())?;
-        stop_flag = Some(stop);
+        // 先启动新监听器，再停止旧监听器，避免切换间隙丢失快捷键
+        let new_stop = Arc::new(AtomicBool::new(false));
+        let rx = match omni_platform::start_hotkey_listener(registrations.clone(), new_stop.clone())
+        {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::error!(%e, "全局快捷键监听启动失败，5s 后重试");
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                continue;
+            }
+        };
+
+        // 旧监听器在新监听器就绪后才停止
+        if let Some(ref stop) = stop_flag.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        stop_flag = Some(new_stop);
 
         info!("全局快捷键监听已就绪");
 

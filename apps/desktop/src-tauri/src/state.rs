@@ -1,6 +1,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::sync::Mutex;
+use std::time::Instant;
 
 use rusqlite::Connection;
 
@@ -25,6 +26,7 @@ pub struct AppState {
     pub app_shortcut_service: AppShortcutService,
     pub hotkey_reload_tx: Mutex<Option<mpsc::Sender<()>>>,
     pub hotkey_suppressed: AtomicBool,
+    pub hotkey_suppressed_since: Mutex<Option<Instant>>,
 }
 
 impl AppState {
@@ -68,6 +70,7 @@ impl AppState {
             app_shortcut_service,
             hotkey_reload_tx: Mutex::new(None),
             hotkey_suppressed: AtomicBool::new(false),
+            hotkey_suppressed_since: Mutex::new(None),
         })
     }
 

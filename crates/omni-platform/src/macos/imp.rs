@@ -10,7 +10,6 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use omni_core::{AppError, AppResult};
-use objc2::msg_send;
 
 use crate::traits::{
     AppLauncher, AppMetadata, AppMetadataReader, ClipboardAdapter, HotkeyAdapter,
@@ -148,23 +147,9 @@ impl HotkeyAdapter for MacOsHotkeyAdapter {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MacOsPasteAdapter;
 
-/// 确保在主线程执行 AppKit/CoreGraphics 调用
-fn ensure_main_thread() -> AppResult<()> {
-    unsafe {
-        let cls = objc2::runtime::AnyClass::get(c"NSThread")
-            .ok_or_else(|| AppError::platform("无法获取 NSThread 类"))?;
-        let is_main: bool = msg_send![cls, isMainThread];
-        if !is_main {
-            return Err(AppError::platform("paste() 必须在主线程调用"));
-        }
-    }
-    Ok(())
-}
-
 mod paste_impl {
     use objc2::msg_send;
     use omni_core::{AppError, AppResult};
-    use super::ensure_main_thread;
 
     // CoreGraphics FFI 常量 —— macOS 虚拟键码 + HID event tap
     const K_CG_HID_EVENT_TAP: u32 = 0;
@@ -184,6 +169,7 @@ mod paste_impl {
     }
 
     /// CGEventPost 注入 Cmd+V
+    /// 注意：CGEventPost 是线程安全的（Apple 文档明确说明），可从任意线程调用。
     fn paste_via_cgevent() -> AppResult<()> {
         unsafe {
             let key_down = CGEventCreateKeyboardEvent(std::ptr::null_mut(), V_KEY_CODE, true);
@@ -224,19 +210,45 @@ mod paste_impl {
         }
     }
 
-    pub fn paste() -> AppResult<()> {
-        ensure_main_thread()?;
-
-        // Step 1: 隐藏应用以失活
+    /// 通过 `performSelectorOnMainThread:withObject:waitUntilDone:`
+    /// 在主线程调用 NSApplication hide: 以失活应用。
+    ///
+    /// 原因：NSApplication.hide: 必须从主线程调用（AppKit 非线程安全），
+    /// 但 Tauri 命令在后台线程执行。`performSelectorOnMainThread:waitUntilDone:`
+    /// 是 macOS 标准做法，将消息派发到主线程 run loop 同步等待执行完成。
+    ///
+    /// 注意：CGEventPost 是线程安全的，不需主线程。
+    fn hide_nsapplication() -> AppResult<()> {
         unsafe {
             let cls = objc2::runtime::AnyClass::get(c"NSApplication")
                 .ok_or_else(|| AppError::platform("无法获取 NSApplication 类"))?;
             let ns_app: *mut objc2::runtime::NSObject = msg_send![cls, sharedApplication];
+            let sel_hide = objc2::sel!(hide:);
             let nil: *mut objc2::runtime::NSObject = std::ptr::null_mut();
-            let _: () = msg_send![ns_app, hide: nil];
+            // waitUntilDone:YES 确保 hide 执行完成后再继续
+            let _: () = msg_send![
+                ns_app,
+                performSelectorOnMainThread: sel_hide,
+                withObject: nil,
+                waitUntilDone: true
+            ];
         }
+        Ok(())
+    }
 
-        // 等待应用切换完成
+    /// 注入 Cmd+V 粘贴事件。
+    ///
+    /// 流程：
+    /// 1. 隐藏/失活应用（通过 performSelectorOnMainThread 在主线程执行），
+    ///    使焦点回到前一个应用
+    /// 2. 等待系统完成焦点切换
+    /// 3. 通过 CGEventPost 注入 Cmd+V（线程安全）
+    /// 4. CGEventPost 失败时回退到 osascript
+    pub fn paste() -> AppResult<()> {
+        // Step 1: 失活应用，将焦点还给上一个应用
+        hide_nsapplication()?;
+
+        // 等待焦点切换完成
         std::thread::sleep(std::time::Duration::from_millis(200));
 
         // Step 2: 优先 CGEventPost 注入，失败则回退到 osascript

@@ -55,9 +55,9 @@ export default function ClipboardPage() {
 
   const handleDoubleClick = async (id: string) => {
     try {
-      // 最小化窗口让焦点回到上一个应用，再执行粘贴
-      await getCurrentWindow().minimize();
-      await new Promise((r) => setTimeout(r, 80));
+      // hide() 即时隐藏窗口（无动画），让焦点立即回到上一个应用，再执行粘贴
+      await getCurrentWindow().hide();
+      await new Promise((r) => setTimeout(r, 100));
       await copyClipboardItem(id, true);
       await loadItems();
     } catch {}
