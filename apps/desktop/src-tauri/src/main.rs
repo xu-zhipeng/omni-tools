@@ -202,10 +202,18 @@ fn trigger_hotkey_action(handle: &tauri::AppHandle, action: &str) {
         return;
     }
 
-    // 应用启动快捷键：直接发射事件让前端处理，不弹起 omni 窗口抢夺焦点
+    // 应用启动快捷键：直接在后端启动，不走前端往返，避免 IPC 不可靠导致启动失败
     if action.starts_with("launch_app:") {
-        if let Err(e) = handle.emit("hotkey-triggered", action) {
-            tracing::error!(%e, "发送快捷键事件失败");
+        let app_id = action.strip_prefix("launch_app:").unwrap_or("");
+        match state.connection.lock() {
+            Ok(connection) => {
+                if let Err(e) = state.app_shortcut_service.launch(&connection, app_id) {
+                    tracing::error!(%e, app_id, "应用快捷键启动失败");
+                }
+            }
+            Err(_) => {
+                tracing::error!("数据库锁异常，无法启动应用快捷键");
+            }
         }
         return;
     }
