@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { X, Play, Square } from 'lucide-react';
 import { setHotkeySuppressed } from '../services/api';
+import { formatAccelerator } from '../utils/keys';
 
 interface Props {
     value: string | null;
@@ -9,62 +10,9 @@ interface Props {
 }
 
 // macOS 下 Option/Alt 组合键会使 e.key 返回符号字符（如 Option+V → "√"）。
-// 因此必须使用 e.code 获取物理键位标识（如 "KeyV"），然后映射为标准键名。
-const CODE_TO_KEY: Record<string, string> = {
-    'Space': 'Space',
-    'Enter': 'Enter',
-    'Escape': 'Esc',
-    'Tab': 'Tab',
-    'Backspace': 'Backspace',
-    'Delete': 'Delete',
-    'Home': 'Home',
-    'End': 'End',
-    'PageUp': 'PageUp',
-    'PageDown': 'PageDown',
-    'Insert': 'Insert',
-    'ArrowUp': 'Up',
-    'ArrowDown': 'Down',
-    'ArrowLeft': 'Left',
-    'ArrowRight': 'Right',
-    'Minus': '-',
-    'Equal': '=',
-    'BracketLeft': '[',
-    'BracketRight': ']',
-    'Backslash': '\\',
-    'Semicolon': ';',
-    'Quote': "'",
-    'Comma': ',',
-    'Period': '.',
-    'Slash': '/',
-    'Backquote': '`',
-};
-
+// 因此必须使用 e.code 获取物理键位标识（如 "KeyV"），然后映射为标准键名（CODE_TO_KEY 定义在 utils/keys.ts）。
 function formatKeys(e: KeyboardEvent): string {
-    const parts: string[] = [];
-    if (e.metaKey) parts.push('Command');
-    if (e.ctrlKey) parts.push('Ctrl');
-    if (e.altKey) parts.push('Option');
-    if (e.shiftKey) parts.push('Shift');
-
-    // 仅按下修饰键不记录
-    if (['Control', 'Meta', 'Alt', 'Shift'].includes(e.key)) {
-        return parts.length > 0 ? parts.join('+') : '';
-    }
-
-    let key: string;
-    if (e.code.startsWith('Key')) {
-        key = e.code.slice(3); // KeyV → V, KeyA → A
-        key = key.toUpperCase();
-    } else if (e.code.startsWith('Digit')) {
-        key = e.code.slice(5); // Digit1 → 1
-    } else if (e.code.startsWith('F') && e.code.length > 1 && !isNaN(Number(e.code.slice(1)))) {
-        key = e.code; // F1, F2, ... F24
-    } else {
-        key = CODE_TO_KEY[e.code] || e.key.toUpperCase();
-    }
-
-    parts.push(key);
-    return parts.join('+');
+    return formatAccelerator(e);
 }
 
 export default function KeybindingRecorder({

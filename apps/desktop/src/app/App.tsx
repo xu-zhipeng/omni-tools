@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { formatAccelerator } from '../utils/keys';
 import Sidebar, { type TabId } from '../components/Sidebar';
 import SearchOverlay from '../components/SearchOverlay';
 import CloseDialog from '../components/CloseDialog';
@@ -18,62 +19,6 @@ function applyTheme(theme: string) {
   }
 }
 
-/** 将 KeyboardEvent 转为加速器格式（与 KeybindingRecorder.formatKeys 一致） */
-const CODE_TO_KEY: Record<string, string> = {
-  'Space': 'Space',
-  'Enter': 'Enter',
-  'Escape': 'Esc',
-  'Tab': 'Tab',
-  'Backspace': 'Backspace',
-  'Delete': 'Delete',
-  'Home': 'Home',
-  'End': 'End',
-  'PageUp': 'PageUp',
-  'PageDown': 'PageDown',
-  'Insert': 'Insert',
-  'ArrowUp': 'Up',
-  'ArrowDown': 'Down',
-  'ArrowLeft': 'Left',
-  'ArrowRight': 'Right',
-  'Minus': '-',
-  'Equal': '=',
-  'BracketLeft': '[',
-  'BracketRight': ']',
-  'Backslash': '\\',
-  'Semicolon': ';',
-  'Quote': "'",
-  'Comma': ',',
-  'Period': '.',
-  'Slash': '/',
-  'Backquote': '`',
-};
-
-function eventToAccelerator(e: KeyboardEvent): string {
-  const parts: string[] = [];
-  if (e.metaKey) parts.push('Command');
-  if (e.ctrlKey) parts.push('Ctrl');
-  if (e.altKey) parts.push('Option');
-  if (e.shiftKey) parts.push('Shift');
-
-  if (['Control', 'Meta', 'Alt', 'Shift'].includes(e.key)) {
-    return parts.join('+');
-  }
-
-  let key: string;
-  if (e.code.startsWith('Key')) {
-    key = e.code.slice(3).toUpperCase();
-  } else if (e.code.startsWith('Digit')) {
-    key = e.code.slice(5);
-  } else if (e.code.startsWith('F') && e.code.length > 1 && !isNaN(Number(e.code.slice(1)))) {
-    key = e.code;
-  } else {
-    key = CODE_TO_KEY[e.code] || e.key.toUpperCase();
-  }
-
-  parts.push(key);
-  return parts.join('+');
-}
-
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('search');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -81,17 +26,11 @@ export function App() {
   const [clipboardKey, setClipboardKey] = useState(0);
   const [hotkeyActions, setHotkeyActions] = useState<Record<string, string>>({});
 
-  // Apply theme on mount
-  useEffect(() => {
-    getSettings()
-        .then((s) => applyTheme(s.theme))
-        .catch(() => {});
-  }, []);
-
-  // 加载设置中的快捷键配置，构建 accelerator → action 映射
+  // 初始化：主题 + 快捷键配置
   useEffect(() => {
     getSettings()
         .then((s) => {
+          applyTheme(s.theme);
           const bindings: Record<string, string> = {};
           for (const [action, accelerator] of Object.entries(s.hotkeys)) {
             if (accelerator) bindings[accelerator] = action;
@@ -153,7 +92,7 @@ export function App() {
       }
 
       // 匹配配置的快捷键（accelerator → action）
-      const accelerator = eventToAccelerator(e);
+      const accelerator = formatAccelerator(e);
       const action = hotkeyActions[accelerator];
       if (action) {
         e.preventDefault();
