@@ -8,6 +8,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::sync::OnceLock;
 
 use omni_core::{AppError, AppResult};
 
@@ -657,6 +658,232 @@ fn parse_mdls_value(value: &str) -> &str {
         return "";
     }
     v.trim_matches('"').trim_matches('\'')
+}
+
+// ===========================================================================
+// 7. 应用生命周期管理（libdispatch + AppKit）
+// ===========================================================================
+
+// Grand Central Dispatch FFI —— 用于将 AppKit 调用同步到主线程
+//
+// 注意：dispatch_get_main_queue() 是内联函数/宏，没有导出符号，
+// 不能直接以 extern "C" fn 方式声明。改用 _dispatch_main_q 全局变量。
+extern "C" {
+    #[link_name = "_dispatch_main_q"]
+    static DISPATCH_MAIN_QUEUE: std::ffi::c_void;
+    fn dispatch_sync_f(
+        queue: *mut std::ffi::c_void,
+        context: *mut std::ffi::c_void,
+        work: extern "C" fn(*mut std::ffi::c_void),
+    );
+}
+
+/// 存储运行时设置的应用图标数据（.icns 字节），
+/// 在 setActivationPolicy 切换后重新注入图标，防止丢失自定义程序坞图标。
+static APP_ICON_BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+
+/// 从 APP_ICON_BYTES 重新设置应用图标（仅在已有缓存数据时生效）。
+///
+/// # Safety
+/// ns_app 必须是有效的 NSApplication 实例，且调用者在主线程。
+unsafe fn reapply_app_icon(ns_app: *mut objc2::runtime::NSObject) {
+    use objc2::msg_send;
+    if let Some(icns_data) = APP_ICON_BYTES.get() {
+        let ns_data_cls = match objc2::runtime::AnyClass::get(c"NSData") {
+            Some(cls) => cls,
+            None => return,
+        };
+        let ns_data: *mut objc2::runtime::NSObject = msg_send![
+            ns_data_cls,
+            dataWithBytes: icns_data.as_ptr() as *const std::ffi::c_void,
+            length: icns_data.len()
+        ];
+        if ns_data.is_null() {
+            return;
+        }
+        let ns_image_cls = match objc2::runtime::AnyClass::get(c"NSImage") {
+            Some(cls) => cls,
+            None => return,
+        };
+        let ns_image: *mut objc2::runtime::NSObject = msg_send![ns_image_cls, alloc];
+        if ns_image.is_null() {
+            return;
+        }
+        let ns_image: *mut objc2::runtime::NSObject = msg_send![ns_image, initWithData: ns_data];
+        if !ns_image.is_null() {
+            let _: () = msg_send![ns_app, setApplicationIconImage: ns_image];
+        }
+    }
+}
+
+struct HideAppCtx {
+    ns_app: *mut objc2::runtime::NSObject,
+    policy: isize,
+}
+
+extern "C" fn do_hide_app(ctx: *mut std::ffi::c_void) {
+    use objc2::msg_send;
+    unsafe {
+        let ctx = &*(ctx as *const HideAppCtx);
+        let _: () = msg_send![ctx.ns_app, setActivationPolicy: ctx.policy];
+        let _: () =
+            msg_send![ctx.ns_app, hide: std::ptr::null_mut::<objc2::runtime::NSObject>()];
+    }
+}
+
+struct ActivateAppCtx {
+    ns_app: *mut objc2::runtime::NSObject,
+    policy: isize,
+}
+
+extern "C" fn do_activate_app(ctx: *mut std::ffi::c_void) {
+    use objc2::msg_send;
+    unsafe {
+        let ctx = &*(ctx as *const ActivateAppCtx);
+        let _: () = msg_send![ctx.ns_app, setActivationPolicy: ctx.policy];
+        let _: i8 = msg_send![ctx.ns_app, activateIgnoringOtherApps: 1i8];
+        reapply_app_icon(ctx.ns_app);
+    }
+}
+
+/// 隐藏应用（macOS 专用）。
+///
+/// 通过 dispatch_sync_f 在主线程执行：
+/// 1. setActivationPolicy:Accessory —— 隐藏程序坞图标
+/// 2. hide:nil —— 失活应用，使上一个应用成为活跃应用
+///
+/// 使用 dispatch_sync_f 而非 performSelectorOnMainThread 的原因是
+/// setActivationPolicy: 参数为 NSInteger 而非 id，无法通过
+/// performSelector:withObject: 传递。
+pub fn hide_application() -> AppResult<()> {
+    use objc2::msg_send;
+
+    unsafe {
+        let cls = objc2::runtime::AnyClass::get(c"NSApplication")
+            .ok_or_else(|| AppError::platform("无法获取 NSApplication 类"))?;
+        let ns_app: *mut objc2::runtime::NSObject = msg_send![cls, sharedApplication];
+        if ns_app.is_null() {
+            return Err(AppError::platform("无法获取 NSApplication 实例"));
+        }
+
+        // NSApplicationActivationPolicyAccessory = 1
+        let policy: isize = 1;
+
+        // 检查是否已在主线程：dispatch_sync 到主队列会死锁，需直接调用
+        let is_main: bool = {
+            let thread_cls = objc2::runtime::AnyClass::get(c"NSThread")
+                .ok_or_else(|| AppError::platform("无法获取 NSThread 类"))?;
+            let result: i8 = msg_send![thread_cls, isMainThread];
+            result != 0
+        };
+
+        if is_main {
+            let _: () = msg_send![ns_app, setActivationPolicy: policy];
+            let _: () =
+                msg_send![ns_app, hide: std::ptr::null_mut::<objc2::runtime::NSObject>()];
+        } else {
+            let ctx = HideAppCtx { ns_app, policy };
+            dispatch_sync_f(
+                &DISPATCH_MAIN_QUEUE as *const std::ffi::c_void as *mut std::ffi::c_void,
+                &ctx as *const HideAppCtx as *mut std::ffi::c_void,
+                do_hide_app,
+            );
+        }
+    }
+    Ok(())
+}
+
+/// 激活应用（macOS 专用）。
+///
+/// 通过 dispatch_sync_f 在主线程执行：
+/// 1. setActivationPolicy:Regular —— 恢复程序坞图标
+/// 2. activateIgnoringOtherApps:YES —— 抢前台焦点
+pub fn activate_application() -> AppResult<()> {
+    use objc2::msg_send;
+
+    unsafe {
+        let cls = objc2::runtime::AnyClass::get(c"NSApplication")
+            .ok_or_else(|| AppError::platform("无法获取 NSApplication 类"))?;
+        let ns_app: *mut objc2::runtime::NSObject = msg_send![cls, sharedApplication];
+        if ns_app.is_null() {
+            return Err(AppError::platform("无法获取 NSApplication 实例"));
+        }
+
+        // NSApplicationActivationPolicyRegular = 0
+        let policy: isize = 0;
+
+        let is_main: bool = {
+            let thread_cls = objc2::runtime::AnyClass::get(c"NSThread")
+                .ok_or_else(|| AppError::platform("无法获取 NSThread 类"))?;
+            let result: i8 = msg_send![thread_cls, isMainThread];
+            result != 0
+        };
+
+        if is_main {
+            let _: () = msg_send![ns_app, setActivationPolicy: policy];
+            let _: i8 = msg_send![ns_app, activateIgnoringOtherApps: 1i8];
+            reapply_app_icon(ns_app);
+        } else {
+            let ctx = ActivateAppCtx { ns_app, policy };
+            dispatch_sync_f(
+                &DISPATCH_MAIN_QUEUE as *const std::ffi::c_void as *mut std::ffi::c_void,
+                &ctx as *const ActivateAppCtx as *mut std::ffi::c_void,
+                do_activate_app,
+            );
+        }
+    }
+    Ok(())
+}
+
+/// 为应用设置程序坞图标（从 .icns 文件字节）。
+///
+/// dev 模式下没有 .app bundle，系统无法自动加载图标，
+/// 需要通过 `[NSApp setApplicationIconImage:]` 运行时注入。
+///
+/// 同时缓存图标字节到 APP_ICON_BYTES，确保 setActivationPolicy 切换后
+/// 可通过 reapply_app_icon() 恢复自定义程序坞图标。
+pub fn set_app_icon(icns_data: &[u8]) -> AppResult<()> {
+    use objc2::msg_send;
+
+    // 缓存图标数据，供 reapply_app_icon 在激活策略切回 Regular 时使用
+    let _ = APP_ICON_BYTES.set(icns_data.to_vec());
+
+    unsafe {
+        let cls = objc2::runtime::AnyClass::get(c"NSApplication")
+            .ok_or_else(|| AppError::platform("无法获取 NSApplication 类"))?;
+        let ns_app: *mut objc2::runtime::NSObject = msg_send![cls, sharedApplication];
+        if ns_app.is_null() {
+            return Err(AppError::platform("无法获取 NSApplication 实例"));
+        }
+
+        // icns 字节 → NSData
+        let ns_data_cls = objc2::runtime::AnyClass::get(c"NSData")
+            .ok_or_else(|| AppError::platform("无法获取 NSData 类"))?;
+        let ns_data: *mut objc2::runtime::NSObject = msg_send![
+            ns_data_cls,
+            dataWithBytes: icns_data.as_ptr() as *const std::ffi::c_void,
+            length: icns_data.len()
+        ];
+        if ns_data.is_null() {
+            return Err(AppError::platform("创建 NSData 失败"));
+        }
+
+        // NSData → NSImage
+        let ns_image_cls = objc2::runtime::AnyClass::get(c"NSImage")
+            .ok_or_else(|| AppError::platform("无法获取 NSImage 类"))?;
+        let ns_image: *mut objc2::runtime::NSObject = msg_send![ns_image_cls, alloc];
+        if ns_image.is_null() {
+            return Err(AppError::platform("创建 NSImage 失败"));
+        }
+        let ns_image: *mut objc2::runtime::NSObject = msg_send![ns_image, initWithData: ns_data];
+        if ns_image.is_null() {
+            return Err(AppError::platform("NSImage 初始化失败，图标数据可能无效"));
+        }
+
+        // 设置应用图标
+        let _: () = msg_send![ns_app, setApplicationIconImage: ns_image];
+    }
+    Ok(())
 }
 
 // ===========================================================================

@@ -9,7 +9,7 @@ import ClipboardPage from '../pages/ClipboardPage';
 import QuickLinkPage from '../pages/QuickLinkPage';
 import AppShortcutPage from '../pages/AppShortcutPage';
 import SettingsPage from '../pages/SettingsPage';
-import { launchAppShortcut, getSettings, exitApp } from '../services/api';
+import { launchAppShortcut, getSettings, exitApp, hideApp } from '../services/api';
 
 function applyTheme(theme: string) {
   if (theme === 'system') {
@@ -49,7 +49,8 @@ export function App() {
           await exitApp();
           break;
         case 'hide_to_tray':
-          await getCurrentWindow().hide();
+          // macOS: 失活应用 + 隐藏程序坞图标；其他平台: 直接隐藏窗口
+          await hideApp();
           break;
         default:
           // 'ask' → 触发关闭对话框

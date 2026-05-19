@@ -10,6 +10,7 @@ pub use traits::{
     HotkeyEvent, HotkeyRegistration, PasteAdapter, UrlOpener,
 };
 
+use omni_core::AppResult;
 use std::sync::mpsc;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -63,6 +64,55 @@ pub fn start_hotkey_listener(
     {
         let _ = (registrations, stop);
         Err("当前平台不支持全局快捷键".to_string())
+    }
+}
+
+/// 隐藏应用。
+///
+/// - macOS: 设置 activationPolicy = Accessory + NSApp.hide，失活应用并隐藏程序坞图标
+/// - 其他平台: 无操作（前端直接隐藏窗口即可）
+pub fn hide_application() -> AppResult<()> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::hide_application()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(())
+    }
+}
+
+/// 激活应用。
+///
+/// - macOS: 设置 activationPolicy = Regular + activateIgnoringOtherApps，恢复程序坞图标并抢前台焦点
+/// - 其他平台: 无操作（前端直接显示窗口即可）
+pub fn activate_application() -> AppResult<()> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::activate_application()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(())
+    }
+}
+
+/// 运行时设置应用图标（macOS 程序坞图标）。
+///
+/// - macOS: 从 .icns 字节创建 NSImage 并调用 setApplicationIconImage:
+/// - 其他平台: 无操作
+pub fn set_app_icon(icns_data: &[u8]) -> AppResult<()> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::set_app_icon(icns_data)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = icns_data;
+        Ok(())
     }
 }
 

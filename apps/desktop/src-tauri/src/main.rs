@@ -49,6 +49,19 @@ fn exit_app(handle: tauri::AppHandle) {
 }
 
 #[tauri::command]
+fn hide_app(handle: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    omni_platform::hide_application().map_err(|e| e.to_string())?;
+
+    // 所有平台都隐藏窗口（macOS 上 NSApp.hide 已隐藏窗口，此处冗余但无害）
+    if let Some(window) = handle.get_webview_window("main") {
+        window.hide().map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
 fn set_hotkey_suppressed(state: State<'_, AppState>, suppressed: bool) {
     state
         .hotkey_suppressed
@@ -95,6 +108,11 @@ fn main() {
                     }
                     Ok(settings) if settings.close_behavior == CloseBehavior::HideToTray => {
                         api.prevent_close();
+                        // macOS: 失活应用 + 隐藏程序坞图标（与 ESC 行为一致）
+                        #[cfg(target_os = "macos")]
+                        {
+                            let _ = omni_platform::hide_application();
+                        }
                         let _ = window.hide();
                     }
                     _ => {
@@ -106,6 +124,13 @@ fn main() {
             }
         })
         .setup(|app| {
+            // macOS 程序坞图标：dev 模式下无 .app bundle，需运行时从 .icns 注入
+            #[cfg(target_os = "macos")]
+            {
+                let icon_bytes = include_bytes!("../icons/icon.icns");
+                let _ = omni_platform::set_app_icon(icon_bytes);
+            }
+
             let handle = app.handle().clone();
 
             // 启动剪切板监控线程
@@ -135,6 +160,11 @@ fn main() {
                 .on_menu_event(|app, event| {
                     match event.id().as_ref() {
                         "show" => {
+                            // macOS: 恢复程序坞图标并激活应用
+                            #[cfg(target_os = "macos")]
+                            {
+                                let _ = omni_platform::activate_application();
+                            }
                             if let Some(window) = app.get_webview_window("main") {
                                 let _ = window.show();
                                 let _ = window.unminimize();
@@ -150,6 +180,11 @@ fn main() {
                 .on_tray_icon_event(|tray, event| {
                     // 左键单击显示窗口，右键留给菜单
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        // macOS: 恢复程序坞图标并激活应用
+                        #[cfg(target_os = "macos")]
+                        {
+                            let _ = omni_platform::activate_application();
+                        }
                         if let Some(window) = tray.app_handle().get_webview_window("main") {
                             let _ = window.show();
                             let _ = window.unminimize();
@@ -194,6 +229,7 @@ fn main() {
             commands::write_text_file,
             commands::read_text_file,
             set_hotkey_suppressed,
+            hide_app,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run tauri application");
@@ -243,6 +279,12 @@ fn trigger_hotkey_action(handle: &tauri::AppHandle, action: &str) {
     }
 
     if let Some(window) = handle.get_webview_window("main") {
+        // macOS: 先恢复程序坞图标并激活应用，确保窗口能正常抢到前台焦点
+        #[cfg(target_os = "macos")]
+        {
+            let _ = omni_platform::activate_application();
+        }
+
         let _ = window.show();
         let _ = window.unminimize();
         let win = window.clone();

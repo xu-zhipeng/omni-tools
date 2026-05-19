@@ -202,6 +202,10 @@ export async function exitApp(): Promise<void> {
   return invoke('exit_app');
 }
 
+export async function hideApp(): Promise<void> {
+  return invoke('hide_app');
+}
+
 // --- Import/Export ---
 export async function exportShortcuts(kind?: string): Promise<string> {
   return invoke('export_shortcuts', { kind: kind ?? null });
