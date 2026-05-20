@@ -310,10 +310,10 @@ impl ClipboardAdapter for WindowsClipboardAdapter {
 
             // 从 DIB 头获取 biSize（判断 DIB 头大小，是否有调色板）
             let dib = &*(ptr as *const BITMAPINFOHEADER);
-            let off_bits = BMP_HEADER_SIZE + dib.biSize;
+            let off_bits = BMP_HEADER_SIZE + dib.bi_size;
 
             // 拼接 BMP 文件头使 image crate 可以解码
-            let total_size = BMP_HEADER_SIZE + size;
+            let total_size = BMP_HEADER_SIZE + size as u32;
             let mut bmp_data = Vec::with_capacity(total_size as usize);
             bmp_data.extend_from_slice(b"BM");
             bmp_data.extend_from_slice(&total_size.to_le_bytes());
@@ -357,13 +357,13 @@ impl ClipboardAdapter for WindowsClipboardAdapter {
 
             for y in 0..h {
                 for x in 0..w {
-                    let src = ((y * w + x) as usize) * 4;
+                    let pixel = rgba.get_pixel(x as u32, y as u32);
                     // DIB bottom-up: 最后一行在内存开头
                     let dst = ((h - 1 - y) as usize) * row_size + (x as usize) * 4;
-                    bgra_pixels[dst] = rgba[src + 2];     // B
-                    bgra_pixels[dst + 1] = rgba[src + 1]; // G
-                    bgra_pixels[dst + 2] = rgba[src];     // R
-                    bgra_pixels[dst + 3] = rgba[src + 3]; // A
+                    bgra_pixels[dst] = pixel[2];     // B
+                    bgra_pixels[dst + 1] = pixel[1]; // G
+                    bgra_pixels[dst + 2] = pixel[0]; // R
+                    bgra_pixels[dst + 3] = pixel[3]; // A
                 }
             }
 
