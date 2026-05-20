@@ -27,6 +27,7 @@ pub struct MacOsClipboardAdapter;
 impl ClipboardAdapter for MacOsClipboardAdapter {
     fn read_text(&self) -> AppResult<Option<String>> {
         let output = Command::new("pbpaste")
+            .env("LC_ALL", "en_US.UTF-8")
             .output()
             .map_err(|error| AppError::platform(format!("执行 pbpaste 失败：{error}")))?;
 
