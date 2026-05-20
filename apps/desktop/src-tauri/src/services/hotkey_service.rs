@@ -42,6 +42,7 @@ impl<A: HotkeyAdapter> HotkeyService<A> {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn unregister_all(&mut self) -> AppResult<()> {
         self.adapter.unregister_all()?;
         self.registered.clear();

@@ -135,6 +135,7 @@ impl QuickLinkService {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn get(&self, connection: &Connection, id: &str) -> AppResult<QuickLink> {
         let repository = QuickLinkRepository::new(connection);
         repository

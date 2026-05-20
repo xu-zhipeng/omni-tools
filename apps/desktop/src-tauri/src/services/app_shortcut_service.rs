@@ -201,6 +201,7 @@ impl AppShortcutService {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn get(&self, connection: &Connection, id: &str) -> AppResult<AppShortcut> {
         let repository = AppShortcutRepository::new(connection);
         repository
