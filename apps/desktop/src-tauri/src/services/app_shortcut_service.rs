@@ -117,6 +117,9 @@ impl AppShortcutService {
             };
         }
 
+        // 记录旧图标路径，用于后续清理
+        let old_icon_path = existing.icon_path.clone();
+
         if let Some(icon_path) = input.icon_path {
             existing.icon_path = Some(icon_path);
         }
@@ -160,6 +163,17 @@ impl AppShortcutService {
 
         existing.updated_at = Utc::now();
         repository.save(&existing)?;
+
+        // 图标路径变更时清理旧缓存文件
+        if let Some(ref old_path) = old_icon_path {
+            if existing.icon_path.as_deref() != Some(old_path) {
+                let remaining = repository.count_by_icon_path(old_path)?;
+                if remaining == 0 {
+                    let _ = std::fs::remove_file(old_path);
+                }
+            }
+        }
+
         debug!(id = %existing.id, "updated app shortcut");
 
         Ok(existing)
@@ -167,7 +181,22 @@ impl AppShortcutService {
 
     pub fn delete(&self, connection: &Connection, id: &str) -> AppResult<()> {
         let repository = AppShortcutRepository::new(connection);
+
+        // 获取旧图标路径，在删库前先拿到
+        let old_icon = repository
+            .find_by_id(id)?
+            .and_then(|item| item.icon_path);
+
         repository.delete_by_id(id)?;
+
+        // 清理不再被引用的图标缓存文件
+        if let Some(ref path) = old_icon {
+            let remaining = repository.count_by_icon_path(path)?;
+            if remaining == 0 {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+
         debug!(id = %id, "deleted app shortcut");
         Ok(())
     }

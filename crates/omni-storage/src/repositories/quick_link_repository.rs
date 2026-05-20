@@ -54,6 +54,16 @@ impl<'a> QuickLinkRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
+    pub fn count_by_icon_path(&self, icon_path: &str) -> AppResult<i64> {
+        self.connection
+            .query_row(
+                "SELECT COUNT(*) FROM quick_links WHERE icon_path = ?1",
+                [icon_path],
+                |row| row.get(0),
+            )
+            .map_err(map_rusqlite_error)
+    }
+
     pub fn list_enabled(&self) -> AppResult<Vec<QuickLink>> {
         let mut statement = self
             .connection

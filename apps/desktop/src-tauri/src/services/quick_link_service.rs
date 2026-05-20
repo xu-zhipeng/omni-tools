@@ -115,7 +115,22 @@ impl QuickLinkService {
 
     pub fn delete(&self, connection: &Connection, id: &str) -> AppResult<()> {
         let repository = QuickLinkRepository::new(connection);
+
+        // 获取旧图标路径，在删库前先拿到
+        let old_icon = repository
+            .find_by_id(id)?
+            .and_then(|item| item.icon_path);
+
         repository.delete_by_id(id)?;
+
+        // 清理不再被引用的图标缓存文件
+        if let Some(ref path) = old_icon {
+            let remaining = repository.count_by_icon_path(path)?;
+            if remaining == 0 {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+
         debug!(id = %id, "deleted quick link");
         Ok(())
     }
@@ -198,10 +213,22 @@ impl QuickLinkService {
 
         match try_fetch_icon(&item.url) {
             Ok(Some(icon_path)) => {
+                let old_icon_path = item.icon_path.clone();
                 let mut updated = item;
                 updated.icon_path = Some(icon_path);
                 updated.updated_at = Utc::now();
                 repository.save(&updated)?;
+
+                // 图标路径变更时清理旧缓存文件
+                if let Some(ref old_path) = old_icon_path {
+                    if updated.icon_path.as_deref() != Some(old_path) {
+                        let remaining = repository.count_by_icon_path(old_path)?;
+                        if remaining == 0 {
+                            let _ = std::fs::remove_file(old_path);
+                        }
+                    }
+                }
+
                 debug!(id = %updated.id, "icon fetched and saved");
                 Ok(updated)
             }

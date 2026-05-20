@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::sync::Mutex;
@@ -110,6 +111,9 @@ impl AppState {
         self.clipboard_service
             .run_cleanup(&connection, &saved.clipboard)?;
 
+        // 清理孤儿图标缓存文件
+        let _ = self.run_icon_cleanup(&connection);
+
         // 通知快捷键监听线程重新注册
         if let Some(tx) = self.hotkey_reload_tx.lock().unwrap().as_ref() {
             let _ = tx.send(());
@@ -172,5 +176,53 @@ impl AppState {
         }
 
         Ok(reset)
+    }
+
+    /// 扫描 icons/ 缓存目录，删除未被任何数据库记录引用的孤儿图标文件。
+    fn run_icon_cleanup(&self, connection: &Connection) -> AppResult<()> {
+        let cache_dir = omni_storage::icon_cache_dir()?;
+
+        // 收集所有被引用的图标路径
+        let mut referenced: HashSet<String> = HashSet::new();
+
+        let mut stmt = connection
+            .prepare("SELECT icon_path FROM app_shortcuts WHERE icon_path IS NOT NULL")
+            .map_err(|e| omni_core::AppError::database(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, Option<String>>(0))
+            .map_err(|e| omni_core::AppError::database(e.to_string()))?;
+        for row in rows.flatten() {
+            if let Some(path) = row {
+                referenced.insert(path);
+            }
+        }
+
+        let mut stmt = connection
+            .prepare("SELECT icon_path FROM quick_links WHERE icon_path IS NOT NULL")
+            .map_err(|e| omni_core::AppError::database(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, Option<String>>(0))
+            .map_err(|e| omni_core::AppError::database(e.to_string()))?;
+        for row in rows.flatten() {
+            if let Some(path) = row {
+                referenced.insert(path);
+            }
+        }
+
+        // 扫描目录，删除未引用的文件
+        if let Ok(entries) = std::fs::read_dir(&cache_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    let path_str = path.to_string_lossy().into_owned();
+                    if !referenced.contains(&path_str) {
+                        let _ = std::fs::remove_file(&path);
+                        tracing::debug!(path = %path_str, "removed orphaned icon file");
+                    }
+                }
+            }
+        }
+
+        Ok(())
     }
 }

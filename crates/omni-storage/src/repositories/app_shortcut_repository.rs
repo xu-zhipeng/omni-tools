@@ -68,6 +68,16 @@ impl<'a> AppShortcutRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
+    pub fn count_by_icon_path(&self, icon_path: &str) -> AppResult<i64> {
+        self.connection
+            .query_row(
+                "SELECT COUNT(*) FROM app_shortcuts WHERE icon_path = ?1",
+                [icon_path],
+                |row| row.get(0),
+            )
+            .map_err(map_rusqlite_error)
+    }
+
     pub fn list_enabled(&self) -> AppResult<Vec<AppShortcut>> {
         let mut statement = self
             .connection
