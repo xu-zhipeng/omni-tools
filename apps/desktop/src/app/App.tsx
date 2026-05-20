@@ -83,7 +83,22 @@ export function App() {
     }
   }, []);
 
-  // 全局键盘快捷键
+  /**
+   * Webview 层快捷键处理。
+   *
+   * 为什么需要这一层？—— 跨平台差异决定了两层架构：
+   *
+   * - macOS: NSEvent.addGlobalMonitorForEventsMatchingMask 设计上
+   *   **不捕获本应用的键盘事件**，只监听其他应用的全局事件。
+   *   因此应用在前台时，Rust 层的 OS 全局监听器不会触发，
+   *   必须靠 Webview 层处理应用内的快捷键切 Tab。
+   *
+   * - Windows: RegisterHotKey 既可前台也可后台触发，但为了跨平台统一，
+   *   仍保留此层，两路都响应（OS 层唤醒窗口、Webview 层前台切 Tab）。
+   *
+   * 所以这是一个功能分工：OS 层负责「应用在后台/隐藏时唤醒」，
+   * Webview 层负责「应用已在前台时切 Tab」，两者互补。
+   */
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       // 输入框中不触发快捷键切换
