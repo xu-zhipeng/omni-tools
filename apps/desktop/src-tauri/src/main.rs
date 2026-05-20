@@ -30,17 +30,29 @@ fn get_settings(state: State<'_, AppState>) -> Result<omni_core::AppSettings, St
 
 #[tauri::command]
 fn update_settings(
+    handle: tauri::AppHandle,
     state: State<'_, AppState>,
     settings: omni_core::AppSettings,
 ) -> Result<omni_core::AppSettings, String> {
-    state
+    let saved = state
         .save_settings(&settings)
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    // 通知前端快捷键配置已变更，以便同步 webview 层 hotkeyActions（#3）
+    let _ = handle.emit("settings-changed", &saved.hotkeys);
+    Ok(saved)
 }
 
 #[tauri::command]
-fn reset_settings(state: State<'_, AppState>) -> Result<omni_core::AppSettings, String> {
-    state.reset_settings().map_err(|error| error.to_string())
+fn reset_settings(
+    handle: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<omni_core::AppSettings, String> {
+    let saved = state
+        .reset_settings()
+        .map_err(|error| error.to_string())?;
+    // 通知前端快捷键配置已变更，以便同步 webview 层 hotkeyActions（#3）
+    let _ = handle.emit("settings-changed", &saved.hotkeys);
+    Ok(saved)
 }
 
 #[tauri::command]

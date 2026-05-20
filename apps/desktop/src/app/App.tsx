@@ -10,6 +10,7 @@ import QuickLinkPage from '../pages/QuickLinkPage';
 import AppShortcutPage from '../pages/AppShortcutPage';
 import SettingsPage from '../pages/SettingsPage';
 import { launchAppShortcut, getSettings, exitApp, hideApp } from '../services/api';
+import type { HotkeySettings } from '../types';
 
 function applyTheme(theme: string) {
   if (theme === 'system') {
@@ -132,6 +133,20 @@ export function App() {
       unlisten.then((fn) => fn());
     };
   }, [executeHotkeyAction]);
+
+  // 监听后端快捷键配置变更，同步更新 webview 层 hotkeyActions（#3）
+  useEffect(() => {
+    const unlisten = listen<HotkeySettings>('settings-changed', (event) => {
+      const bindings: Record<string, string> = {};
+      for (const [action, accelerator] of Object.entries(event.payload)) {
+        if (accelerator) bindings[accelerator] = action;
+      }
+      setHotkeyActions(bindings);
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
 
   const renderPage = () => {
     switch (activeTab) {
