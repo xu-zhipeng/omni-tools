@@ -77,6 +77,36 @@ impl<'a> ClipboardRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
+    pub fn list_image_paths(&self) -> AppResult<Vec<String>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT image_path FROM clipboard_items WHERE image_path IS NOT NULL")
+            .map_err(map_rusqlite_error)?;
+
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(map_rusqlite_error)?;
+
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(map_rusqlite_error)
+    }
+
+    pub fn list_non_favorite_image_paths(&self) -> AppResult<Vec<String>> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT image_path FROM clipboard_items WHERE is_favorite = 0 AND image_path IS NOT NULL",
+            )
+            .map_err(map_rusqlite_error)?;
+
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(map_rusqlite_error)?;
+
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(map_rusqlite_error)
+    }
+
     pub fn delete_by_id(&self, id: &str) -> AppResult<()> {
         self.connection
             .execute("DELETE FROM clipboard_items WHERE id = ?1", [id])

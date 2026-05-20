@@ -266,6 +266,10 @@ impl ClipboardService {
 
     pub fn clear_all(&self, connection: &Connection) -> AppResult<()> {
         let repository = ClipboardRepository::new(connection);
+        // 先清理缓存图片文件，再删除数据库记录
+        for path in repository.list_image_paths()? {
+            let _ = std::fs::remove_file(&path);
+        }
         repository.clear_all()?;
         debug!("cleared all clipboard history");
         Ok(())
@@ -273,6 +277,10 @@ impl ClipboardService {
 
     pub fn clear_non_favorite(&self, connection: &Connection) -> AppResult<()> {
         let repository = ClipboardRepository::new(connection);
+        // 先清理非收藏项的缓存图片文件
+        for path in repository.list_non_favorite_image_paths()? {
+            let _ = std::fs::remove_file(&path);
+        }
         repository.clear_non_favorite()?;
         debug!("cleared non-favorite clipboard history");
         Ok(())
@@ -286,6 +294,24 @@ impl ClipboardService {
         let repository = ClipboardRepository::new(connection);
         let expired = repository.cleanup_expired_non_favorite(settings.retention_days)?;
         let trimmed = repository.trim_non_favorite_to_max_records(settings.max_records)?;
+
+        // 清理孤立的图片缓存文件（数据库中已不存在的）
+        if expired > 0 || trimmed > 0 {
+            if let Ok(remaining) = repository.list_image_paths() {
+                let remaining_set: std::collections::HashSet<_> =
+                    remaining.into_iter().collect();
+                if let Ok(entries) = std::fs::read_dir(&self.cache_dir) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        let path_str = path.to_string_lossy().into_owned();
+                        if path_str.ends_with(".png") && !remaining_set.contains(&path_str) {
+                            let _ = std::fs::remove_file(&path);
+                        }
+                    }
+                }
+            }
+        }
+
         debug!(expired, trimmed, "clipboard cleanup completed");
         Ok((expired, trimmed))
     }
