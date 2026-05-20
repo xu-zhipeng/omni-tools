@@ -90,7 +90,7 @@ impl HotkeySettings {
                 open_app_shortcut: Some("Command+Shift+A".to_string()),
             },
             TargetPlatform::Windows | TargetPlatform::Linux => Self {
-                open_search: Some("Alt+Shift+Space".to_string()),
+                open_search: Some("Ctrl+Shift+Space".to_string()),
                 open_clipboard_history: Some("Ctrl+Shift+V".to_string()),
                 open_quick_link: Some("Ctrl+Shift+O".to_string()),
                 open_app_shortcut: Some("Ctrl+Shift+A".to_string()),

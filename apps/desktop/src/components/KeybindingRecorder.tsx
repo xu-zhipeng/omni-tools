@@ -24,6 +24,8 @@ export default function KeybindingRecorder({
     const [tempKeys, setTempKeys] = useState('');
     const capturedKeys = useRef('');
     const containerRef = useRef<HTMLDivElement>(null);
+    // 用 ref 同步追踪录制状态，确保组件卸载时能正确清理（#2B unmount 边缘情况）
+    const recordingRef = useRef(false);
 
     useEffect(() => {
         if (!recording) return;
@@ -43,19 +45,22 @@ export default function KeybindingRecorder({
         return () => window.removeEventListener('keydown', handler);
     }, [recording]);
 
-    // 组件卸载时恢复全局快捷键
+    // 组件卸载时恢复全局快捷键并清理 data 属性
     useEffect(() => {
         return () => {
-            if (recording) {
+            delete document.body.dataset.recordingHotkey;
+            if (recordingRef.current) {
                 setHotkeySuppressed(false);
             }
         };
-    }, [recording]);
+    }, []);
 
-    const handleToggleRecording = () => {
+    const handleToggleRecording = async () => {
         if (recording) {
             // 停止录制 — 恢复全局快捷键
-            setHotkeySuppressed(false);
+            delete document.body.dataset.recordingHotkey;
+            recordingRef.current = false;
+            await setHotkeySuppressed(false);
             // 保存本次录制的键
             if (capturedKeys.current) {
                 onChange(capturedKeys.current);
@@ -64,8 +69,11 @@ export default function KeybindingRecorder({
             setTempKeys('');
             capturedKeys.current = '';
         } else {
-            // 开始录制 — 抑制全局快捷键
-            setHotkeySuppressed(true);
+            // 开始录制 — 抑制全局快捷键和应用内快捷键（#2B）
+            document.body.dataset.recordingHotkey = 'true';
+            recordingRef.current = true;
+            // 先抑制全局快捷键，避免 IPC 时序竞争导致旧快捷键先触发（#2A）
+            await setHotkeySuppressed(true);
             setRecording(true);
             setTempKeys('');
             capturedKeys.current = '';

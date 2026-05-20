@@ -377,7 +377,15 @@ fn hotkey_listener_loop(
             continue;
         }
 
-        // 先启动新监听器，再停止旧监听器，避免切换间隙丢失快捷键
+        // 先停止旧监听器，再启动新监听器，避免新旧叠加同时触发快捷键（#1A）
+        if let Some(ref stop) = stop_flag.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        // 等待旧监听线程完成 OS 级注销：
+        //   Windows: RegisterHotKey 约 50ms 检测周期 + UnregisterHotKey
+        //   macOS:   run loop 约 200ms 超时 + removeMonitor
+        std::thread::sleep(std::time::Duration::from_millis(300));
+
         let new_stop = Arc::new(AtomicBool::new(false));
         let rx = match omni_platform::start_hotkey_listener(registrations.clone(), new_stop.clone())
         {
@@ -388,11 +396,6 @@ fn hotkey_listener_loop(
                 continue;
             }
         };
-
-        // 旧监听器在新监听器就绪后才停止
-        if let Some(ref stop) = stop_flag.take() {
-            stop.store(true, Ordering::Relaxed);
-        }
         stop_flag = Some(new_stop);
 
         info!("全局快捷键监听已就绪");

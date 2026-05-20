@@ -85,53 +85,48 @@ export default function AppShortcutPage() {
     setSaving(true);
     try {
       const aliases = form.aliases.split(',').map(s => s.trim()).filter(Boolean);
-      let savedId = editingId;
+
+      // 先读取元数据（图标、BundleId），再一次性保存，避免两次保存触发两次热键重载（#1C）
+      let metaIconPath: string | undefined;
+      let metaBundleId: string | undefined;
+      if (autoReadIcon && form.app_path.trim()) {
+        const meta = await readAppMetadata(
+          form.app_path.trim(),
+          form.app_identifier.trim() || undefined,
+        ).catch(() => null);
+        if (meta?.icon_path) metaIconPath = meta.icon_path;
+        if (meta?.bundle_identifier) metaBundleId = meta.bundle_identifier;
+      }
 
       if (editingId) {
         const input: UpdateAppShortcutInput = {
           name: form.name.trim(),
           app_path: form.app_path.trim() || null,
-          app_identifier: form.app_identifier.trim() || null,
+          app_identifier: metaBundleId || form.app_identifier.trim() || null,
           aliases,
           group: form.group.trim() || null,
           description: form.description.trim() || null,
           enabled: form.enabled,
-          hotkey: form.hotkey,
+          // null → '' 让后端把旧快捷键清掉（#1B）
+          hotkey: form.hotkey ?? '',
           sort_weight: form.sort_weight,
+          icon_path: metaIconPath,
         };
         await updateAppShortcut(editingId, input);
       } else {
         const input: CreateAppShortcutInput = {
           name: form.name.trim(),
           app_path: form.app_path.trim() || null,
-          app_identifier: form.app_identifier.trim() || null,
+          app_identifier: metaBundleId || form.app_identifier.trim() || null,
           aliases,
           group: form.group.trim() || null,
           description: form.description.trim() || null,
           enabled: form.enabled,
-          hotkey: form.hotkey,
+          hotkey: form.hotkey ?? '',
           sort_weight: form.sort_weight,
+          icon_path: metaIconPath,
         };
-        const created = await createAppShortcut(input);
-        savedId = created.id;
-      }
-
-      // 自动读取图标并保存
-      if (autoReadIcon && form.app_path.trim() && savedId) {
-        const meta = await readAppMetadata(
-          form.app_path.trim(),
-          form.app_identifier.trim() || undefined,
-        ).catch(() => null);
-        const patch: UpdateAppShortcutInput = {};
-        if (meta?.icon_path) {
-          patch.icon_path = meta.icon_path;
-        }
-        if (meta?.bundle_identifier) {
-          patch.app_identifier = meta.bundle_identifier;
-        }
-        if (Object.keys(patch).length > 0) {
-          await updateAppShortcut(savedId, patch);
-        }
+        await createAppShortcut(input);
       }
 
       resetForm();

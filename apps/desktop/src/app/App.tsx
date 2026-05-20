@@ -92,6 +92,9 @@ export function App() {
         if (e.key !== 'Escape') return;
       }
 
+      // 快捷键录制中不触发应用内快捷键切换（#2B）
+      if (document.body.dataset.recordingHotkey === 'true') return;
+
       // 匹配配置的快捷键（accelerator → action）
       const accelerator = formatAccelerator(e);
       const action = hotkeyActions[accelerator];
