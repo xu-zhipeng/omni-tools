@@ -1,4 +1,6 @@
-﻿# Omni Tools — Windows 平台适配需求
+﻿> **注意**：本文档已移至 `06-平台适配/Windows/适配需求.md`。此文件保留用于追溯。
+
+# Omni Tools — Windows 平台适配需求
 
 ## 1. 文档目标
 
