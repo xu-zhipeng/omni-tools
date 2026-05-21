@@ -1,7 +1,7 @@
 ---
 title: 功能设计文档索引
 status: active
-last_reviewed: 2026-05-20
+last_reviewed: 2026-05-22
 ---
 
 # 功能设计文档索引
@@ -15,7 +15,7 @@ last_reviewed: 2026-05-20
 | [概要](./快捷键系统/概要.md) | active | 快捷键系统架构、模块职责、文件清单 |
 | [键位映射方案](./快捷键系统/键位映射方案.md) | active | 默认键位、跨平台映射、校验规则、冲突检测 |
 | [录制与回放](./快捷键系统/录制与回放.md) | active | KeybindingRecorder 组件交互流程、键位序列化、实时生效 |
-| [跨平台适配](./快捷键系统/跨平台适配.md) | active | macOS AppKit / Windows RegisterHotKey / Linux Wayland 实现方案 |
+| [跨平台适配](./快捷键系统/跨平台适配.md) | active | macOS CGEventTap / Windows RegisterHotKey / Linux Wayland 实现方案 |
 
 ## 剪切板
 

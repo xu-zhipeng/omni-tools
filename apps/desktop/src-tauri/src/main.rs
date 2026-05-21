@@ -12,8 +12,13 @@ use omni_core::CloseBehavior;
 use tracing::info;
 
 fn init_logging() {
+    // 开发环境默认 info，release 环境默认 error
+    // 均可通过 RUST_LOG 环境变量覆盖
+    let default_level = if cfg!(debug_assertions) { "info" } else { "error" };
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default_level));
     let _ = tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_env_filter(filter)
         .with_target(true)
         .try_init();
 }
@@ -30,28 +35,24 @@ fn get_settings(state: State<'_, AppState>) -> Result<omni_core::AppSettings, St
 
 #[tauri::command]
 fn update_settings(
-    handle: tauri::AppHandle,
+    _handle: tauri::AppHandle,
     state: State<'_, AppState>,
     settings: omni_core::AppSettings,
 ) -> Result<omni_core::AppSettings, String> {
     let saved = state
         .save_settings(&settings)
         .map_err(|error| error.to_string())?;
-    // 通知前端快捷键配置已变更，以便同步 webview 层 hotkeyActions（#3）
-    let _ = handle.emit("settings-changed", &saved.hotkeys);
     Ok(saved)
 }
 
 #[tauri::command]
 fn reset_settings(
-    handle: tauri::AppHandle,
+    _handle: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<omni_core::AppSettings, String> {
     let saved = state
         .reset_settings()
         .map_err(|error| error.to_string())?;
-    // 通知前端快捷键配置已变更，以便同步 webview 层 hotkeyActions（#3）
-    let _ = handle.emit("settings-changed", &saved.hotkeys);
     Ok(saved)
 }
 
@@ -291,6 +292,19 @@ fn trigger_hotkey_action(handle: &tauri::AppHandle, action: &str) {
     }
 
     if let Some(window) = handle.get_webview_window("main") {
+        // macOS: 已在前台时跳过窗口闪现，事件由 hotkey-triggered 直达前端
+        #[cfg(target_os = "macos")]
+        {
+            let active = omni_platform::is_app_active();
+            tracing::info!(%action, is_active = active, "trigger_hotkey_action");
+            if active {
+                let _ = handle.emit("hotkey-triggered", action);
+                return;
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        tracing::info!(%action, "trigger_hotkey_action");
+
         // macOS: 先恢复程序坞图标并激活应用，确保窗口能正常抢到前台焦点
         #[cfg(target_os = "macos")]
         {
@@ -395,7 +409,7 @@ fn hotkey_listener_loop(
         }
         // 等待旧监听线程完成 OS 级注销：
         //   Windows: RegisterHotKey 约 50ms 检测周期 + UnregisterHotKey
-        //   macOS:   run loop 约 200ms 超时 + removeMonitor
+        //   macOS:   CFRunLoopRunInMode 约 200ms 超时 + CFMachPortInvalidate
         std::thread::sleep(std::time::Duration::from_millis(300));
 
         let new_stop = Arc::new(AtomicBool::new(false));

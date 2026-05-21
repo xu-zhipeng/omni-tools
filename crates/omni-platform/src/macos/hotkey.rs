@@ -1,48 +1,190 @@
-//! macOS 全局快捷键 —— AppKit `NSEvent.addGlobalMonitorForEventsMatchingMask`
+//! macOS 全局快捷键 —— `CGEventTap` 实现
 //!
-//! 使用 AppKit 全局事件监听 API 捕获键盘事件，在专用线程 run loop 上运行。
+//! 使用 Core Graphics 事件回调 API 在 HID 层级捕获键盘事件，
+//! 支持**消费（consume）**匹配的快捷键，防止事件传递到活跃应用。
 //!
-//! ## 与 Windows 对比
-//! - Windows 使用 `RegisterHotKey` + `PeekMessageW` 消息循环
-//! - macOS 使用 AppKit 全局事件监听 + run loop 驱动
+//! ## 与前一版本（NSEvent 全局监听）的区别
+//! - 之前：`NSEvent.addGlobalMonitorForEventsMatchingMask` 只读监听，无法阻止按键传递
+//! - 现在：`CGEventTapCreate` 可在回调中返回 NULL 来消费事件，彻底阻止字符输入
+//!
+//! ## 修复场景
+//! Option+V 在 macOS 布局下会输入「√」字符，旧实现无法拦截，导致粘贴内容前出现
+//! 多余字符（√5555）。CGEventTap 可以在 HID 层级拦截并消费该事件，使活跃应用
+//! 完全收不到这个按键。
 //!
 //! ## 权限
 //! 自 macOS 10.15 起需要**辅助功能（Accessibility）权限**。
 //! 用户需在「系统设置 → 隐私与安全性 → 辅助功能」中授予权限。
-//! 这与 `CGEventTap` 等价，与 Carbon `RegisterEventHotKey`（无需权限）不同。
-//!
-//! ## 与 Carbon 的主要区别
-//! - Carbon 注册内核级 EventHotKey，无回调解耦
-//! - AppKit 监听所有键盘事件并在回调中匹配
+//! 非 listen-only 模式需要此权限才能消费事件。
 
 use std::collections::HashMap;
-use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use tracing::{info, warn};
 
-use block2::RcBlock;
-use objc2::ClassType;
-use objc2::rc::Retained;
-use objc2::runtime::NSObject;
-use objc2::msg_send;
-use objc2_app_kit::NSEvent;
-
 use crate::traits::HotkeyEvent;
 
-// ===== NSEventModifierFlags =====
-// 只关心四个热键修饰键，其余（CapsLock、NumericPad、Function 等）不参与匹配
+// ===========================================================================
+// NSEventModifierFlags / CGEventFlags
+// ===========================================================================
+// 只关心四个热键修饰键，其余（CapsLock、NumericPad、Function 等）不参与匹配。
+// CGEventFlags 与 NSEventModifierFlags 使用相同的数值，可以共用常量。
 const NS_COMMAND: u64 = 0x100000;
 const NS_CONTROL: u64 = 0x40000;
 const NS_OPTION: u64 = 0x80000;
 const NS_SHIFT: u64 = 0x20000;
 const HOTKEY_MODIFIER_MASK: u64 = NS_COMMAND | NS_CONTROL | NS_OPTION | NS_SHIFT;
 
-// NSEventMaskKeyDown = 1 << 10
-const NS_KEY_DOWN_MASK: u64 = 0x400;
+// ===========================================================================
+// CGEventTap 常量
+// ===========================================================================
+const K_CG_HID_EVENT_TAP: u32 = 0;              // kCGHIDEventTap
+const K_CG_TAP_HEAD_INSERT: u32 = 0;            // kCGEventTapPlacementHeadInsertEvent
+const K_CG_TAP_OPTIONS_DEFAULT: u32 = 0;        // 非 listen-only（可 consume 事件）
+const K_CG_KEY_DOWN_EVENT_MASK: u64 = 1 << 10;  // CGEventMaskBit(kCGEventKeyDown)
 
-// ===== Key Code Mapping =====
+/// kCGKeyboardEventKeycode —— 用于 CGEventGetIntegerValueField 获取键码
+/// kCGKeyboardEventKeycode = 9（macOS 15.5 SDK）
+/// 注意：在不同 SDK 版本中此值可能不同（旧版 SDK 中曾为 3）
+const K_CG_KEYBOARD_KEYCODE: i32 = 9;
+
+/// kCGEventKeyDown —— 键盘按下事件类型
+const K_CG_EVENT_KEY_DOWN: u32 = 10;
+
+/// kCGEventTapDisabledByTimeout —— 系统因超时禁用了 event tap
+const K_CG_TAP_DISABLED_TIMEOUT: u32 = 0xFFFFFFFE;
+
+// ===========================================================================
+// CoreGraphics + CoreFoundation FFI
+// ===========================================================================
+
+/// CFRunLoopRunResult：kCFRunLoopRunStopped = 1, kCFRunLoopRunFinished = 2
+#[allow(dead_code)]
+const K_CF_RUN_LOOP_RUN_STOPPED: i32 = 1;
+const K_CF_RUN_LOOP_RUN_FINISHED: i32 = 2;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    // --- CoreGraphics ---
+    fn CGEventTapCreate(
+        tap: u32,
+        place: u32,
+        options: u32,
+        events: u64,
+        callback: Option<
+            unsafe extern "C" fn(
+                *mut std::ffi::c_void, // CGEventTapProxy
+                u32,                    // CGEventType
+                *mut std::ffi::c_void,  // CGEventRef
+                *mut std::ffi::c_void,  // userInfo
+            ) -> *mut std::ffi::c_void,
+        >,
+        info: *mut std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+
+    fn CGEventGetIntegerValueField(event: *mut std::ffi::c_void, field: i32) -> i64;
+    fn CGEventGetFlags(event: *mut std::ffi::c_void) -> u64;
+    fn CGEventTapEnable(tap: *mut std::ffi::c_void, enable: u8);
+
+    // --- CoreFoundation ---
+    fn CFMachPortCreateRunLoopSource(
+        alloc: *mut std::ffi::c_void,
+        port: *mut std::ffi::c_void,
+        order: i64,
+    ) -> *mut std::ffi::c_void;
+
+    fn CFRunLoopGetCurrent() -> *mut std::ffi::c_void;
+    fn CFRunLoopAddSource(
+        rl: *mut std::ffi::c_void,
+        source: *mut std::ffi::c_void,
+        mode: *mut std::ffi::c_void,
+    );
+    fn CFRunLoopRemoveSource(
+        rl: *mut std::ffi::c_void,
+        source: *mut std::ffi::c_void,
+        mode: *mut std::ffi::c_void,
+    );
+    fn CFRunLoopRunInMode(
+        mode: *mut std::ffi::c_void,
+        seconds: f64,
+        returnAfterSourceHandled: u8,
+    ) -> i32;
+
+    fn CFMachPortInvalidate(port: *mut std::ffi::c_void);
+    fn CFRelease(cf: *mut std::ffi::c_void);
+
+    static kCFRunLoopDefaultMode: *const std::ffi::c_void;
+}
+
+// ===========================================================================
+// Tap 回调上下文
+// ===========================================================================
+/// 传递给 CGEventTap 回调的上下文数据。
+struct TapContext {
+    map: Arc<std::sync::Mutex<HashMap<(u16, u64), String>>>,
+    tx: mpsc::Sender<HotkeyEvent>,
+    tap: *mut std::ffi::c_void,
+}
+
+/// CGEventTap 回调：拦截 keyDown 事件，匹配已注册快捷键则消费（return NULL）。
+///
+/// # Safety
+/// `event` 和 `user_info` 由 CoreGraphics 传入，必须是有效指针。
+unsafe extern "C" fn hotkey_tap_callback(
+    _proxy: *mut std::ffi::c_void,
+    event_type: u32,
+    event: *mut std::ffi::c_void,
+    user_info: *mut std::ffi::c_void,
+) -> *mut std::ffi::c_void {
+    // 系统因超时禁用了 tap —— 立即重新启用，避免快捷键静默失效
+    if event_type == K_CG_TAP_DISABLED_TIMEOUT {
+        let ctx = &*(user_info as *const TapContext);
+        warn!("CGEventTap 被系统禁用（超时），正在重新启用...");
+        CGEventTapEnable(ctx.tap, 1);
+        info!("CGEventTap 已重新启用");
+        return event;
+    }
+
+    // 仅处理 keyDown 事件
+    if event_type != K_CG_EVENT_KEY_DOWN || event.is_null() {
+        return event;
+    }
+
+    let ctx = &*(user_info as *const TapContext);
+
+    let raw_flags = CGEventGetFlags(event);
+    let key_code = CGEventGetIntegerValueField(event, K_CG_KEYBOARD_KEYCODE) as u16;
+    let mod_flags = raw_flags & HOTKEY_MODIFIER_MASK;
+
+    // 仅对有修饰键的事件记日志，减少噪音
+    if mod_flags != 0 {
+        info!(
+            key_code = format_args!("0x{key_code:02X}"),
+            raw_flags = format_args!("0x{raw_flags:08X}"),
+            filtered = format_args!("0x{mod_flags:06X}"),
+            "CGEventTap keyDown"
+        );
+    }
+
+    if let Ok(map) = ctx.map.lock() {
+        if let Some(action) = map.get(&(key_code, mod_flags)) {
+            info!(%action, key_code = format_args!("0x{key_code:02X}"), mod_flags = format_args!("0x{mod_flags:06X}"), "CGEventTap 快捷键匹配成功 => 消费事件");
+            // 消费事件：返回 NULL，HID 层级丢弃，任何应用都不会收到此按键
+            let _ = ctx.tx.send(HotkeyEvent {
+                action: action.clone(),
+            });
+            return std::ptr::null_mut();
+        }
+    }
+
+    event
+}
+
+// ===========================================================================
+// Key Code Mapping
+// ===========================================================================
 
 /// macOS 虚拟键码（基于 HID 物理键位置，与 Carbon 时代一致）。
 ///
@@ -132,13 +274,22 @@ fn parse_accelerator_macos(accelerator: &str) -> Result<(u16, u64), String> {
     Ok((key_code, modifiers))
 }
 
-/// 启动全局快捷键监听线程（macOS AppKit 实现）。
+// ===========================================================================
+// start_hotkey_listener —— CGEventTap 方式
+// ===========================================================================
+
+/// 启动全局快捷键监听线程（macOS CGEventTap 实现）。
 ///
-/// 1. 解析快捷键描述 → 虚拟键码 + AppKit 修饰键掩码
+/// 1. 解析快捷键描述 → 虚拟键码 + 修饰键掩码
 /// 2. 构建 `(keyCode, modifiers) → action` 映射表
-/// 3. 在专用线程上通过 `NSEvent.addGlobalMonitorForEventsMatchingMask` 注册全局事件监听
-/// 4. 该线程的 run loop 持续运行（200ms 超时），stop 信号到达时退出
-/// 5. 收到匹配的 keyDown 事件时通过 mpsc 发送 `HotkeyEvent`
+/// 3. 创建 `CGEventTap`（非 listen-only），在 HID 层级捕获 keyDown 事件
+/// 4. 匹配的快捷键在回调中**消费**（return NULL），阻止字符被输入到活跃应用
+/// 5. 该线程的 run loop 持续运行（200ms 超时），stop 信号到达时退出
+/// 6. 收到匹配的 keyDown 事件时通过 mpsc 发送 `HotkeyEvent`
+///
+/// ## 与旧实现（NSEvent）的关键区别
+/// - `NSEvent.addGlobalMonitorForEventsMatchingMask` → 只读，无法阻止事件
+/// - `CGEventTapCreate` → 可以消费事件，彻底解决 Option+V → √ 的问题
 pub fn start_hotkey_listener(
     registrations: Vec<(String, String)>,
     stop: Arc<AtomicBool>,
@@ -152,10 +303,17 @@ pub fn start_hotkey_listener(
 
     // 解析快捷键 → (keyCode, modifiers_mask)
     let mut key_to_action: HashMap<(u16, u64), String> = HashMap::new();
-    for (action, accelerator) in registrations {
-        match parse_accelerator_macos(&accelerator) {
+    for (action, accelerator) in &registrations {
+        match parse_accelerator_macos(accelerator) {
             Ok((key_code, modifiers)) => {
-                key_to_action.insert((key_code, modifiers), action);
+                info!(
+                    %action,
+                    %accelerator,
+                    key_code = format_args!("0x{key_code:02X}"),
+                    modifiers = format_args!("0x{modifiers:06X}"),
+                    "注册快捷键"
+                );
+                key_to_action.insert((key_code, modifiers), action.clone());
             }
             Err(e) => {
                 warn!(action, accelerator, "快捷键格式无效: {e}");
@@ -167,78 +325,79 @@ pub fn start_hotkey_listener(
         return Err("没有成功注册任何全局快捷键".to_string());
     }
 
+    info!(count = key_to_action.len(), "解析完成，总共注册 {} 个快捷键", key_to_action.len());
+
     let map = Arc::new(std::sync::Mutex::new(key_to_action));
 
     let _ = std::thread::Builder::new()
         .name("hotkey-listener".into())
         .spawn(move || {
-        // 获取 NSEvent 类
-        let ns_event_cls = NSEvent::class();
+            let mut ctx = TapContext {
+                map: Arc::clone(&map),
+                tx: tx.clone(),
+                tap: std::ptr::null_mut(),
+            };
+            let ctx_ptr = &mut ctx as *mut TapContext as *mut std::ffi::c_void;
 
-        // 创建 block handler
-        let map_ref = Arc::clone(&map);
-        let tx_ref = tx.clone();
+            unsafe {
+                // 创建 CGEventTap（非 listen-only，可以 consume 事件）
+                let tap = CGEventTapCreate(
+                    K_CG_HID_EVENT_TAP,
+                    K_CG_TAP_HEAD_INSERT,
+                    K_CG_TAP_OPTIONS_DEFAULT,
+                    K_CG_KEY_DOWN_EVENT_MASK,
+                    Some(hotkey_tap_callback),
+                    ctx_ptr,
+                );
 
-        let handler = RcBlock::new(move |event: NonNull<NSEvent>| {
-            let ns_event = unsafe { event.as_ref() };
-            let key_code: u16 = unsafe { msg_send![ns_event, keyCode] };
-            let mod_flags: u64 = unsafe { msg_send![ns_event, modifierFlags] };
-            let filtered = mod_flags & HOTKEY_MODIFIER_MASK;
-
-            if let Some(action) = map_ref.lock().unwrap_or_else(|e| e.into_inner()).get(&(key_code, filtered)) {
-                if tx_ref.send(HotkeyEvent { action: action.clone() }).is_err() {
-                    warn!("快捷键事件接收端已关闭");
+                if tap.is_null() {
+                    let _ = init_tx.send(Err(
+                        "注册 CGEventTap 失败（可能需要辅助功能权限）".to_string(),
+                    ));
+                    return;
                 }
+
+                // 将 tap 指针回填到上下文（回调中需要用 tap 做超时后恢复）
+                ctx.tap = tap;
+
+                // 创建 run loop source
+                let source = CFMachPortCreateRunLoopSource(std::ptr::null_mut(), tap, 0);
+                if source.is_null() {
+                    CFRelease(tap);
+                    let _ = init_tx.send(Err(
+                        "创建 CFMachPortRunLoopSource 失败".to_string(),
+                    ));
+                    return;
+                }
+
+                // 将 tap source 加入当前线程的 CFRunLoop
+                let cf_run_loop = CFRunLoopGetCurrent();
+                let mode = kCFRunLoopDefaultMode as *mut std::ffi::c_void;
+                CFRunLoopAddSource(cf_run_loop, source, mode);
+
+                if init_tx.send(Ok(())).is_err() {
+                    warn!("快捷键初始化状态发送失败（接收端已关闭）");
+                }
+                info!("CGEventTap 全局快捷键监听已注册");
+
+                // 通过 CFRunLoopRunInMode 驱动事件分发（200ms 超时轮询）
+                while !stop.load(Ordering::Relaxed) {
+                    let result = CFRunLoopRunInMode(mode, 0.2, 0);
+                    if result == K_CF_RUN_LOOP_RUN_FINISHED || result == K_CF_RUN_LOOP_RUN_STOPPED
+                    {
+                        break;
+                    }
+                }
+
+                // 清理
+                CFRunLoopRemoveSource(cf_run_loop, source, mode);
+                CFRelease(source);
+                CFMachPortInvalidate(tap);
+                CFRelease(tap);
+                info!("CGEventTap 快捷键监听线程已退出");
             }
+            // ctx 随当前栈帧释放
         });
-
-        // 注册全局监听器（NSEventMaskKeyDown = 0x400）
-        let monitor: *mut NSObject = unsafe {
-            msg_send![
-                ns_event_cls,
-                addGlobalMonitorForEventsMatchingMask: NS_KEY_DOWN_MASK,
-                handler: &*handler,
-            ]
-        };
-
-        if monitor.is_null() {
-            let _ = init_tx.send(Err(
-                "注册 NSEvent 全局监听器失败（可能需要辅助功能权限）".to_string(),
-            ));
-            return;
-        }
-
-        if init_tx.send(Ok(())).is_err() {
-            warn!("快捷键初始化状态发送失败（接收端已关闭）");
-        }
-        info!("AppKit 全局快捷键监听已注册");
-
-        // 通过 NSRunLoop 驱动事件分发
-        unsafe {
-            let run_loop: Retained<NSObject> = msg_send![
-                objc2_foundation::NSRunLoop::class(),
-                currentRunLoop,
-            ];
-            // NSDefaultRunLoopMode = kCFRunLoopDefaultMode
-            let default_mode = objc2_foundation::NSString::from_str("kCFRunLoopDefaultMode");
-
-            while !stop.load(Ordering::Relaxed) {
-                // runMode:beforeDate: 处理完事件或超时后返回
-                let date = objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(0.2);
-                let _: bool = msg_send![
-                    &*run_loop,
-                    runMode: &*default_mode,
-                    beforeDate: &*date,
-                ];
-            }
-        }
-
-        // 清理
-        unsafe {
-            let _: () = msg_send![ns_event_cls, removeMonitor: monitor];
-        }
-        info!("快捷键监听线程已退出");
-    });
 
     match init_rx.recv() {
         Ok(Ok(())) => Ok(rx),
@@ -246,6 +405,10 @@ pub fn start_hotkey_listener(
         Err(_) => Err("全局快捷键监听线程初始化异常".to_string()),
     }
 }
+
+// ===========================================================================
+// Tests
+// ===========================================================================
 
 #[cfg(test)]
 mod tests {

@@ -67,6 +67,18 @@ pub fn start_hotkey_listener(
     }
 }
 
+/// 检查当前应用是否在前台（macOS 专用）。
+pub fn is_app_active() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::is_app_active()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 /// 隐藏应用。
 ///
 /// - macOS: 设置 activationPolicy = Accessory + NSApp.hide，失活应用并隐藏程序坞图标

@@ -756,6 +756,26 @@ extern "C" fn do_activate_app(ctx: *mut std::ffi::c_void) {
 /// 使用 dispatch_sync_f 而非 performSelectorOnMainThread 的原因是
 /// setActivationPolicy: 参数为 NSInteger 而非 id，无法通过
 /// performSelector:withObject: 传递。
+/// 检查应用是否在前台（活跃状态）。
+///
+/// 用于 trigger_hotkey_action 判断是否需要窗口闪现。
+/// 注意：CGEventTap 始终消费事件，不再依赖此判断。
+pub fn is_app_active() -> bool {
+    use objc2::msg_send;
+    unsafe {
+        let cls = match objc2::runtime::AnyClass::get(c"NSApplication") {
+            Some(cls) => cls,
+            None => return false,
+        };
+        let ns_app: *mut objc2::runtime::NSObject = msg_send![cls, sharedApplication];
+        if ns_app.is_null() {
+            return false;
+        }
+        let is_active: i8 = msg_send![ns_app, isActive];
+        is_active != 0
+    }
+}
+
 pub fn hide_application() -> AppResult<()> {
     use objc2::msg_send;
 
