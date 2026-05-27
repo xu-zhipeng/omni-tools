@@ -47,6 +47,7 @@ impl ClipboardAdapter for MacOsClipboardAdapter {
 
     fn write_text(&self, text: &str) -> AppResult<()> {
         let mut child = Command::new("pbcopy")
+            .env("LC_ALL", "en_US.UTF-8")
             .stdin(Stdio::piped())
             .spawn()
             .map_err(|error| AppError::platform(format!("执行 pbcopy 失败：{error}")))?;

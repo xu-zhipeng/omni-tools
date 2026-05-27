@@ -137,11 +137,11 @@ fn main() {
             }
         })
         .setup(|app| {
-            // macOS 程序坞图标：dev 模式下无 .app bundle，需运行时从 .icns 注入
+            // macOS 程序坞图标：dev 模式下无 .app bundle，需运行时注入。
+            // 优先从 icons/icon.icns 加载，没有则跳过（生产打包 Tauri 会自动生成）
             #[cfg(target_os = "macos")]
-            {
-                let icon_bytes = include_bytes!("../icons/icon.icns");
-                let _ = omni_platform::set_app_icon(icon_bytes);
+            if let Ok(icon_bytes) = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/icons/icon.icns")) {
+                let _ = omni_platform::set_app_icon(&icon_bytes);
             }
 
             let handle = app.handle().clone();
