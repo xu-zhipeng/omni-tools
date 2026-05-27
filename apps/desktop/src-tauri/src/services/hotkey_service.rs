@@ -1,6 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use omni_core::{validation::validate_hotkey_format, AppError, AppResult, HotkeySettings};
+use omni_core::{
+    validation::{is_modifier_gesture, validate_shortcut_format},
+    AppError, AppResult, HotkeySettings,
+};
 use omni_platform::{HotkeyAdapter, HotkeyRegistration};
 use tracing::warn;
 
@@ -12,14 +15,14 @@ pub struct AppHotkeyBinding {
 
 pub struct HotkeyService<A: HotkeyAdapter> {
     adapter: A,
-    registered: HashMap<String, String>,
+    registered: Vec<(String, String)>,
 }
 
 impl<A: HotkeyAdapter> HotkeyService<A> {
     pub fn new(adapter: A) -> Self {
         Self {
             adapter,
-            registered: HashMap::new(),
+            registered: Vec::new(),
         }
     }
 
@@ -36,7 +39,7 @@ impl<A: HotkeyAdapter> HotkeyService<A> {
         for registration in registrations {
             self.adapter.register(&registration)?;
             self.registered
-                .insert(registration.action, registration.accelerator);
+                .push((registration.action, registration.accelerator));
         }
 
         Ok(())
@@ -49,7 +52,7 @@ impl<A: HotkeyAdapter> HotkeyService<A> {
         Ok(())
     }
 
-    pub fn registered_hotkeys(&self) -> &HashMap<String, String> {
+    pub fn registered_hotkeys(&self) -> &Vec<(String, String)> {
         &self.registered
     }
 }
@@ -60,29 +63,29 @@ fn collect_registrations(
 ) -> AppResult<Vec<HotkeyRegistration>> {
     let mut registrations = Vec::new();
 
-    push_hotkey_registration(
+    push_shortcut_registration(
         &mut registrations,
         "open_search",
         settings.open_search.as_deref(),
     )?;
-    push_hotkey_registration(
+    push_shortcut_registration(
         &mut registrations,
         "open_clipboard_history",
         settings.open_clipboard_history.as_deref(),
     )?;
-    push_hotkey_registration(
+    push_shortcut_registration(
         &mut registrations,
         "open_quick_link",
         settings.open_quick_link.as_deref(),
     )?;
-    push_hotkey_registration(
+    push_shortcut_registration(
         &mut registrations,
         "open_app_shortcut",
         settings.open_app_shortcut.as_deref(),
     )?;
 
     for app_binding in app_bindings {
-        push_hotkey_registration(
+        push_shortcut_registration(
             &mut registrations,
             &format!("launch_app:{}", app_binding.app_id),
             Some(&app_binding.accelerator),
@@ -93,7 +96,7 @@ fn collect_registrations(
     Ok(registrations)
 }
 
-fn push_hotkey_registration(
+fn push_shortcut_registration(
     registrations: &mut Vec<HotkeyRegistration>,
     action: &str,
     accelerator: Option<&str>,
@@ -102,10 +105,16 @@ fn push_hotkey_registration(
         return Ok(());
     };
 
-    if let Err(e) = validate_hotkey_format(accelerator) {
+    if let Err(e) = validate_shortcut_format(accelerator) {
         warn!("跳过无效快捷键配置 {}: {}", action, e);
         return Ok(());
     }
+
+    if cfg!(not(target_os = "macos")) && is_modifier_gesture(accelerator) {
+        warn!("跳过修饰键手势 {}: {}，当前平台不支持", action, accelerator);
+        return Ok(());
+    }
+
     registrations.push(HotkeyRegistration {
         action: action.to_string(),
         accelerator: accelerator.to_string(),
@@ -197,5 +206,55 @@ mod tests {
             .expect_err("duplicate hotkey should be rejected");
 
         assert!(error.to_string().contains("应用内部冲突"));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn should_register_search_modifier_gesture_when_enabled() {
+        let adapter = FakeHotkeyAdapter::default();
+        let mut service = HotkeyService::new(adapter);
+        let settings = HotkeySettings {
+            open_search: Some("Ctrl+Alt".to_string()),
+            open_clipboard_history: None,
+            open_quick_link: None,
+            open_app_shortcut: None,
+        };
+
+        service
+            .refresh_hotkeys(&settings, &[])
+            .expect("modifier gesture should register");
+
+        assert_eq!(
+            service.registered_hotkeys(),
+            &vec![("open_search".to_string(), "Ctrl+Alt".to_string())]
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn should_register_app_modifier_gesture_hotkey() {
+        let adapter = FakeHotkeyAdapter::default();
+        let mut service = HotkeyService::new(adapter);
+        let settings = HotkeySettings {
+            open_search: None,
+            open_clipboard_history: None,
+            open_quick_link: None,
+            open_app_shortcut: None,
+        };
+
+        service
+            .refresh_hotkeys(
+                &settings,
+                &[AppHotkeyBinding {
+                    app_id: "demo".to_string(),
+                    accelerator: "Ctrl+Alt".to_string(),
+                }],
+            )
+            .expect("app modifier gesture should register");
+
+        assert_eq!(
+            service.registered_hotkeys(),
+            &vec![("launch_app:demo".to_string(), "Ctrl+Alt".to_string())]
+        );
     }
 }

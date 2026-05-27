@@ -88,6 +88,16 @@ fn set_hotkey_suppressed(state: State<'_, AppState>, suppressed: bool) {
     }
 }
 
+#[tauri::command]
+fn check_accessibility_permission() -> Result<bool, String> {
+    omni_platform::check_accessibility_permission().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_accessibility_settings() -> Result<(), String> {
+    omni_platform::open_accessibility_settings().map_err(|e| e.to_string())
+}
+
 fn main() {
     init_logging();
     info!(
@@ -242,6 +252,8 @@ fn main() {
             commands::write_text_file,
             commands::read_text_file,
             set_hotkey_suppressed,
+            check_accessibility_permission,
+            open_accessibility_settings,
             hide_app,
         ])
         .run(tauri::generate_context!())
@@ -409,7 +421,7 @@ fn hotkey_listener_loop(
         }
         // 等待旧监听线程完成 OS 级注销：
         //   Windows: RegisterHotKey 约 50ms 检测周期 + UnregisterHotKey
-        //   macOS:   CFRunLoopRunInMode 约 200ms 超时 + CFMachPortInvalidate
+        //   macOS:   Carbon/CGEventTap 监听器约 200ms 内完成注销
         std::thread::sleep(std::time::Duration::from_millis(300));
 
         let new_stop = Arc::new(AtomicBool::new(false));

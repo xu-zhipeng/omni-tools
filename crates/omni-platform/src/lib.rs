@@ -11,6 +11,8 @@ pub use traits::{
 };
 
 use omni_core::AppResult;
+#[cfg(not(target_os = "macos"))]
+use omni_core::AppError;
 use std::sync::mpsc;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -124,6 +126,37 @@ pub fn set_app_icon(icns_data: &[u8]) -> AppResult<()> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = icns_data;
+        Ok(())
+    }
+}
+
+/// 检查修饰键手势是否可用。
+///
+/// - macOS: 返回 `Ok(bool)` — 已授权则 `true`，未授权则 `false`
+/// - 其他平台: 返回 `Err` — 不支持修饰键手势
+pub fn check_accessibility_permission() -> AppResult<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        Ok(macos::is_accessibility_trusted())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(AppError::platform(
+            "当前系统不支持纯修饰键快捷键（如 Ctrl+Alt、双击修饰键等），请录制包含主键的组合键。",
+        ))
+    }
+}
+
+/// 打开辅助功能授权设置页。
+pub fn open_accessibility_settings() -> AppResult<()> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::open_accessibility_settings()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
         Ok(())
     }
 }

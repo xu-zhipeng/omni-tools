@@ -50,6 +50,19 @@ const MOD_ORDER: [string, keyof KeyboardEvent][] = [
 
 /** 仅含修饰键时返回 true */
 const MOD_ONLY = new Set(['Control', 'Meta', 'Alt', 'Shift']);
+const ACCELERATOR_MODIFIERS = new Set(['Command', 'Meta', 'Win', 'Super', 'Ctrl', 'Control', 'Option', 'Alt', 'Shift']);
+const MODIFIER_GESTURES = new Set([
+    'DoubleCommand',
+    'DoubleOption',
+    'DoubleControl',
+    'DoubleShift',
+    'Command+Option',
+    'Command+Control',
+    'Command+Shift',
+    'Control+Option',
+    'Control+Shift',
+    'Option+Shift',
+]);
 
 /**
  * 将 KeyboardEvent 转为加速器字符串（如 "Command+Shift+V"）。
@@ -69,4 +82,48 @@ export function formatAccelerator(e: KeyboardEvent, fallbackKey = true): string 
 
     if (key) parts.push(key);
     return parts.join('+');
+}
+
+function normalizeModifierName(value: string): string {
+    switch (value.trim()) {
+        case 'Ctrl':
+            return 'Control';
+        case 'Alt':
+            return 'Option';
+        case 'Meta':
+        case 'Win':
+        case 'Super':
+            return 'Command';
+        default:
+            return value.trim();
+    }
+}
+
+export function normalizeModifierGesture(accelerator: string): string {
+    const trimmed = accelerator.trim();
+    if (trimmed.startsWith('Double')) {
+        return trimmed;
+    }
+    return trimmed
+        .split('+')
+        .map(normalizeModifierName)
+        .join('+');
+}
+
+export function isModifierGesture(accelerator: string | null | undefined): boolean {
+    if (!accelerator) return false;
+    return MODIFIER_GESTURES.has(normalizeModifierGesture(accelerator));
+}
+
+export function isValidAcceleratorCandidate(accelerator: string): boolean {
+    const trimmed = accelerator.trim();
+    if (!trimmed) return false;
+    if (isModifierGesture(trimmed)) return true;
+
+    const parts = trimmed.split('+').map(part => part.trim()).filter(Boolean);
+    if (parts.length < 2) return false;
+
+    const key = parts[parts.length - 1];
+    const modifiers = parts.slice(0, -1);
+    return !ACCELERATOR_MODIFIERS.has(key) && modifiers.some(part => ACCELERATOR_MODIFIERS.has(part));
 }

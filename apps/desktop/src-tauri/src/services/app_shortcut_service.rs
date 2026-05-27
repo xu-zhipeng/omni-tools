@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use tracing::{debug, warn};
 
 use omni_core::{
-    validation::{validate_app_target, validate_hotkey_format, validate_required_text},
+    validation::{validate_app_target, validate_required_text, validate_shortcut_format},
     AppError, AppResult, AppShortcut, AppShortcutExportItem, ConflictStrategy, CreateAppShortcutInput,
     ImportCounts, UpdateAppShortcutInput,
 };
@@ -40,7 +40,7 @@ impl AppShortcutService {
         )?;
 
         if let Some(ref hotkey) = input.hotkey {
-            validate_hotkey_format(hotkey)?;
+            validate_shortcut_format(hotkey)?;
         }
 
         let now = Utc::now();
@@ -150,7 +150,7 @@ impl AppShortcutService {
 
         if let Some(hotkey) = input.hotkey {
             if !hotkey.trim().is_empty() {
-                validate_hotkey_format(&hotkey)?;
+                validate_shortcut_format(&hotkey)?;
                 existing.hotkey = Some(hotkey.trim().to_string());
             } else {
                 existing.hotkey = None;
@@ -351,7 +351,7 @@ impl AppShortcutService {
         for item in items {
             // 验证热键格式
             if let Some(ref hotkey) = item.hotkey {
-                if let Err(e) = validate_hotkey_format(hotkey) {
+                if let Err(e) = validate_shortcut_format(hotkey) {
                     counts.errors += 1;
                     warnings.push(format!("{}: 热键格式无效 ({e})", item.name));
                     continue;

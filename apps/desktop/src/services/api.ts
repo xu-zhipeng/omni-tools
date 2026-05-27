@@ -17,12 +17,12 @@ import type {
 
 // --- Clipboard ---
 export async function listClipboardItems(
-  query?: string,
-  contentType?: string,
-  favoriteOnly?: boolean,
-  timeRange?: string,
-  limit?: number,
-  offset?: number,
+    query?: string,
+    contentType?: string,
+    favoriteOnly?: boolean,
+    timeRange?: string,
+    limit?: number,
+    offset?: number,
 ): Promise<ClipboardItem[]> {
   return invoke('list_clipboard_items', {
     query: query ?? null,
@@ -35,8 +35,8 @@ export async function listClipboardItems(
 }
 
 export async function copyClipboardItem(
-  id: string,
-  autoPaste?: boolean,
+    id: string,
+    autoPaste?: boolean,
 ): Promise<ClipboardItem> {
   return invoke('copy_clipboard_item', { id, autoPaste: autoPaste ?? null });
 }
@@ -59,11 +59,11 @@ export async function setClipboardPaused(paused: boolean): Promise<boolean> {
 
 // --- Quick Links ---
 export async function listQuickLinks(
-  query?: string,
-  group?: string,
-  enabledOnly?: boolean,
-  limit?: number,
-  offset?: number,
+    query?: string,
+    group?: string,
+    enabledOnly?: boolean,
+    limit?: number,
+    offset?: number,
 ): Promise<QuickLink[]> {
   return invoke('list_quick_links', {
     query: query ?? null,
@@ -75,14 +75,14 @@ export async function listQuickLinks(
 }
 
 export async function createQuickLink(
-  input: CreateQuickLinkInput,
+    input: CreateQuickLinkInput,
 ): Promise<QuickLink> {
   return invoke('create_quick_link', { input });
 }
 
 export async function updateQuickLink(
-  id: string,
-  input: UpdateQuickLinkInput,
+    id: string,
+    input: UpdateQuickLinkInput,
 ): Promise<QuickLink> {
   return invoke('update_quick_link', { id, input });
 }
@@ -101,11 +101,11 @@ export async function fetchQuickLinkIcon(id: string): Promise<QuickLink> {
 
 // --- App Shortcuts ---
 export async function listAppShortcuts(
-  query?: string,
-  group?: string,
-  enabledOnly?: boolean,
-  limit?: number,
-  offset?: number,
+    query?: string,
+    group?: string,
+    enabledOnly?: boolean,
+    limit?: number,
+    offset?: number,
 ): Promise<AppShortcut[]> {
   return invoke('list_app_shortcuts', {
     query: query ?? null,
@@ -117,14 +117,14 @@ export async function listAppShortcuts(
 }
 
 export async function createAppShortcut(
-  input: CreateAppShortcutInput,
+    input: CreateAppShortcutInput,
 ): Promise<AppShortcut> {
   return invoke('create_app_shortcut', { input });
 }
 
 export async function updateAppShortcut(
-  id: string,
-  input: UpdateAppShortcutInput,
+    id: string,
+    input: UpdateAppShortcutInput,
 ): Promise<AppShortcut> {
   return invoke('update_app_shortcut', { id, input });
 }
@@ -138,8 +138,8 @@ export async function launchAppShortcut(id: string): Promise<AppShortcut> {
 }
 
 export async function validateAppShortcutPath(
-  appPath?: string,
-  appIdentifier?: string,
+    appPath?: string,
+    appIdentifier?: string,
 ): Promise<void> {
   return invoke('validate_app_shortcut_path', {
     appPath: appPath ?? null,
@@ -148,8 +148,8 @@ export async function validateAppShortcutPath(
 }
 
 export async function readAppMetadata(
-  appPath?: string,
-  appIdentifier?: string,
+    appPath?: string,
+    appIdentifier?: string,
 ): Promise<AppMetadata> {
   return invoke('read_app_metadata', {
     appPath: appPath ?? null,
@@ -159,17 +159,17 @@ export async function readAppMetadata(
 
 // --- Search ---
 export async function searchAll(
-  query: string,
-  scope: SearchScope,
-  limit?: number,
+    query: string,
+    scope: SearchScope,
+    limit?: number,
 ): Promise<SearchResult[]> {
   return invoke('search_all', { query, scope, limit: limit ?? null });
 }
 
 export async function executeSearchResult(
-  resultId: string,
-  resultType: string,
-  autoPaste?: boolean,
+    resultId: string,
+    resultType: string,
+    autoPaste?: boolean,
 ): Promise<void> {
   return invoke('execute_search_result', {
     resultId,
@@ -183,13 +183,21 @@ export async function setHotkeySuppressed(suppressed: boolean): Promise<void> {
   return invoke('set_hotkey_suppressed', { suppressed });
 }
 
+export async function checkAccessibilityPermission(): Promise<boolean> {
+  return invoke('check_accessibility_permission');
+}
+
+export async function openAccessibilitySettings(): Promise<void> {
+  return invoke('open_accessibility_settings');
+}
+
 // --- Settings ---
 export async function getSettings(): Promise<AppSettings> {
   return invoke('get_settings');
 }
 
 export async function updateSettings(
-  settings: AppSettings,
+    settings: AppSettings,
 ): Promise<AppSettings> {
   return invoke('update_settings', { settings });
 }

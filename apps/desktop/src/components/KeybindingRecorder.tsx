@@ -1,7 +1,16 @@
 import { useState, useRef, useEffect } from 'react';
 import { X, Play, Square } from 'lucide-react';
-import { setHotkeySuppressed } from '../services/api';
-import { formatAccelerator } from '../utils/keys';
+import {
+    checkAccessibilityPermission,
+    openAccessibilitySettings,
+    setHotkeySuppressed,
+} from '../services/api';
+import {
+    formatAccelerator,
+    isModifierGesture,
+    isValidAcceleratorCandidate,
+    normalizeModifierGesture,
+} from '../utils/keys';
 
 interface Props {
     value: string | null;
@@ -13,6 +22,24 @@ interface Props {
 // 因此必须使用 e.code 获取物理键位标识（如 "KeyV"），然后映射为标准键名（CODE_TO_KEY 定义在 utils/keys.ts）。
 function formatKeys(e: KeyboardEvent): string {
     return formatAccelerator(e);
+}
+
+async function remindAccessibilityPermissionIfNeeded(accelerator: string): Promise<boolean> {
+    if (!isModifierGesture(accelerator)) return true;
+
+    const trusted = await checkAccessibilityPermission().catch((e: any) => {
+        window.alert(typeof e === 'string' ? e : '检查失败，请重试');
+        return false;
+    });
+    if (trusted) return true;
+
+    const shouldOpen = window.confirm(
+        '该快捷键需要辅助功能权限。\n\n你设置的是仅由修饰键组成的快捷键，macOS 需要授权 Omni Tools 监听这类按键手势。\n\n是否打开“系统设置 → 隐私与安全性 → 辅助功能”？',
+    );
+    if (shouldOpen) {
+        await openAccessibilitySettings().catch(() => {});
+    }
+    return false;
 }
 
 export default function KeybindingRecorder({
@@ -36,8 +63,13 @@ export default function KeybindingRecorder({
 
             const formatted = formatKeys(e);
             if (formatted) {
-                capturedKeys.current = formatted;
-                setTempKeys(formatted);
+                const normalized = isModifierGesture(formatted)
+                    ? normalizeModifierGesture(formatted)
+                    : formatted;
+                setTempKeys(normalized);
+                if (isValidAcceleratorCandidate(normalized)) {
+                    capturedKeys.current = normalized;
+                }
             }
         };
 
@@ -63,7 +95,10 @@ export default function KeybindingRecorder({
             await setHotkeySuppressed(false);
             // 保存本次录制的键
             if (capturedKeys.current) {
-                onChange(capturedKeys.current);
+                const canSave = await remindAccessibilityPermissionIfNeeded(capturedKeys.current);
+                if (canSave) {
+                    onChange(capturedKeys.current);
+                }
             }
             setRecording(false);
             setTempKeys('');

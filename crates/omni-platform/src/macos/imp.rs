@@ -857,6 +857,33 @@ pub fn activate_application() -> AppResult<()> {
     Ok(())
 }
 
+/// 检查当前进程是否已获得辅助功能权限。
+pub fn is_accessibility_trusted() -> bool {
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+    }
+
+    unsafe { AXIsProcessTrusted() }
+}
+
+/// 打开 macOS 辅助功能授权设置页。
+pub fn open_accessibility_settings() -> AppResult<()> {
+    let status = Command::new("open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        .status()
+        .map_err(|error| AppError::platform(format!("打开辅助功能设置失败：{error}")))?;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err(AppError::platform(format!(
+            "打开辅助功能设置失败，退出码：{:?}",
+            status.code()
+        )))
+    }
+}
+
 /// 为应用设置程序坞图标（从 .icns 文件字节）。
 ///
 /// dev 模式下没有 .app bundle，系统无法自动加载图标，

@@ -64,6 +64,10 @@ mod tests {
             .load_or_initialize(&connection, TargetPlatform::MacOs)
             .expect("settings should initialize");
 
-        assert_eq!(settings.hotkeys.open_search.as_deref(), Some("Option+Space"));
+        assert_eq!(
+            settings.hotkeys.open_search.as_deref(),
+            Some("Option+Space")
+        );
     }
+
 }
