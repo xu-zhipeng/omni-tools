@@ -54,7 +54,7 @@ export default function ClipboardPage() {
     } catch {}
   };
 
-  const handleDoubleClick = async (id: string) => {
+  const handlePaste = async (id: string) => {
     try {
       // hide() 即时隐藏窗口（无动画），让焦点立即回到上一个应用，再执行粘贴
       await getCurrentWindow().hide();
@@ -163,7 +163,7 @@ export default function ClipboardPage() {
               <div
                   key={item.id}
                   className="flex items-start gap-3 px-6 py-3 hover:bg-card-hover transition-colors border-b border-border/50 group cursor-pointer"
-                  onDoubleClick={() => handleDoubleClick(item.id)}
+                  onClick={() => handlePaste(item.id)}
               >
                 {item.content_type === 'image' && item.image_path ? (
                     <div className="w-12 h-12 shrink-0 rounded-lg overflow-hidden border border-border bg-surface">
@@ -186,13 +186,13 @@ export default function ClipboardPage() {
                 </div>
 
                 <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                  <button onClick={() => handleCopy(item.id)} className="p-1.5 rounded hover:bg-primary-soft text-muted hover:text-primary" title="复制">
+                  <button onClick={(e) => { e.stopPropagation(); handleCopy(item.id); }} className="p-1.5 rounded hover:bg-primary-soft text-muted hover:text-primary" title="复制">
                     <Copy className="w-4 h-4" />
                   </button>
-                  <button onClick={() => handleToggleFavorite(item.id)} className={`p-1.5 rounded hover:bg-primary-soft ${item.is_favorite ? 'text-danger' : 'text-muted hover:text-danger'}`} title={item.is_favorite ? '取消收藏' : '收藏'}>
+                  <button onClick={(e) => { e.stopPropagation(); handleToggleFavorite(item.id); }} className={`p-1.5 rounded hover:bg-primary-soft ${item.is_favorite ? 'text-danger' : 'text-muted hover:text-danger'}`} title={item.is_favorite ? '取消收藏' : '收藏'}>
                     {item.is_favorite ? <Heart className="w-4 h-4 fill-current" /> : <HeartOff className="w-4 h-4" />}
                   </button>
-                  <button onClick={() => handleDelete(item.id)} className="p-1.5 rounded hover:bg-danger/10 text-muted hover:text-danger" title="删除">
+                  <button onClick={(e) => { e.stopPropagation(); handleDelete(item.id); }} className="p-1.5 rounded hover:bg-danger/10 text-muted hover:text-danger" title="删除">
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
