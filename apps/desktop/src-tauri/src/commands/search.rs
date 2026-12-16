@@ -54,7 +54,7 @@ pub fn search_all(
     .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn execute_search_result(
     state: State<'_, AppState>,
     result_id: String,
@@ -102,7 +102,7 @@ pub fn execute_search_result(
         &state.clipboard_service,
         &state.quick_link_service,
         &state.app_shortcut_service,
-        &connection,
+        connection,
         &settings.quick_link,
     )
     .map_err(|e| e.to_string())

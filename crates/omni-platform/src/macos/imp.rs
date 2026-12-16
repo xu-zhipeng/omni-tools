@@ -243,6 +243,28 @@ mod paste_impl {
     use objc2::msg_send;
     use omni_core::{AppError, AppResult};
 
+    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::time::{Duration, Instant};
+
+    static PASTE_TARGET: AtomicI32 = AtomicI32::new(0);
+
+    fn frontmost_pid() -> Option<i32> {
+        objc2::rc::autoreleasepool(|_| unsafe {
+            let cls = objc2::runtime::AnyClass::get(c"NSWorkspace")?;
+            let workspace: *mut objc2::runtime::NSObject = msg_send![cls, sharedWorkspace];
+            let app: *mut objc2::runtime::NSObject = msg_send![workspace, frontmostApplication];
+            if app.is_null() {
+                return None;
+            }
+            let pid: i32 = msg_send![app, processIdentifier];
+            (pid > 0 && pid != std::process::id() as i32).then_some(pid)
+        })
+    }
+
+    pub(super) fn remember_target() {
+        PASTE_TARGET.store(frontmost_pid().unwrap_or_default(), Ordering::Release);
+    }
+
     // CoreGraphics FFI 常量 —— macOS 虚拟键码 + HID event tap
     const K_CG_HID_EVENT_TAP: u32 = 0;
     const K_CG_EVENT_FLAG_COMMAND: u64 = 0x100000;
@@ -255,8 +277,8 @@ mod paste_impl {
             keyDown: bool,
         ) -> *mut std::ffi::c_void;
         fn CGEventSetFlags(event: *mut std::ffi::c_void, flags: u64);
-        // CGEventPost 返回 CGError（int32_t）
-        fn CGEventPost(tap: u32, event: *mut std::ffi::c_void) -> i32;
+        fn CGPreflightPostEventAccess() -> bool;
+        fn CGEventPost(tap: u32, event: *mut std::ffi::c_void);
         fn CFRelease(cf: *mut std::ffi::c_void);
     }
 
@@ -268,83 +290,51 @@ mod paste_impl {
             if key_down.is_null() {
                 return Err(AppError::platform("CGEventCreateKeyboardEvent(keyDown) 失败"));
             }
-            CGEventSetFlags(key_down, K_CG_EVENT_FLAG_COMMAND);
-            CGEventPost(K_CG_HID_EVENT_TAP, key_down);
-            CFRelease(key_down);
 
             let key_up = CGEventCreateKeyboardEvent(std::ptr::null_mut(), V_KEY_CODE, false);
             if key_up.is_null() {
+                CFRelease(key_down);
                 return Err(AppError::platform("CGEventCreateKeyboardEvent(keyUp) 失败"));
             }
+            CGEventSetFlags(key_down, K_CG_EVENT_FLAG_COMMAND);
             CGEventSetFlags(key_up, K_CG_EVENT_FLAG_COMMAND);
+            CGEventPost(K_CG_HID_EVENT_TAP, key_down);
+            CFRelease(key_down);
             CGEventPost(K_CG_HID_EVENT_TAP, key_up);
             CFRelease(key_up);
         }
         Ok(())
     }
 
-    /// osascript 回退方案
-    fn paste_via_osascript() -> AppResult<()> {
-        let status = std::process::Command::new("osascript")
-            .args([
-                "-e",
-                "tell application \"System Events\" to keystroke \"v\" using command down",
-            ])
-            .status()
-            .map_err(|error| AppError::platform(format!("执行 osascript 失败：{error}")))?;
-
-        if status.success() {
-            Ok(())
-        } else {
-            Err(AppError::permission_denied(
-                "macOS 自动粘贴失败，可能缺少辅助功能权限",
-            ))
-        }
-    }
-
-    /// 通过 `performSelectorOnMainThread:withObject:waitUntilDone:`
-    /// 在主线程调用 NSApplication hide: 以失活应用。
-    ///
-    /// 原因：NSApplication.hide: 必须从主线程调用（AppKit 非线程安全），
-    /// 但 Tauri 命令在后台线程执行。`performSelectorOnMainThread:waitUntilDone:`
-    /// 是 macOS 标准做法，将消息派发到主线程 run loop 同步等待执行完成。
-    ///
-    /// 注意：CGEventPost 是线程安全的，不需主线程。
-    fn hide_nsapplication() -> AppResult<()> {
-        unsafe {
-            let cls = objc2::runtime::AnyClass::get(c"NSApplication")
-                .ok_or_else(|| AppError::platform("无法获取 NSApplication 类"))?;
-            let ns_app: *mut objc2::runtime::NSObject = msg_send![cls, sharedApplication];
-            let sel_hide = objc2::sel!(hide:);
-            let nil: *mut objc2::runtime::NSObject = std::ptr::null_mut();
-            // waitUntilDone:YES 确保 hide 执行完成后再继续
-            let _: () = msg_send![
-                ns_app,
-                performSelectorOnMainThread: sel_hide,
-                withObject: nil,
-                waitUntilDone: true
-            ];
-        }
-        Ok(())
-    }
-
-    /// 注入 Cmd+V 粘贴事件。
-    ///
-    /// 流程：
-    /// 1. 隐藏/失活应用（通过 performSelectorOnMainThread 在主线程执行），
-    ///    使焦点回到前一个应用
-    /// 2. 等待系统完成焦点切换
-    /// 3. 通过 CGEventPost 注入 Cmd+V（线程安全）
-    /// 4. CGEventPost 失败时回退到 osascript
+    /// 前端已通过 hide_app 在主线程失活应用。等待原应用恢复前台后再发送 ⌘V。
     pub fn paste() -> AppResult<()> {
-        // Step 1: 失活应用，将焦点还给上一个应用
-        hide_nsapplication()?;
+        let target = PASTE_TARGET.swap(0, Ordering::AcqRel);
+        // CGEventPost 无返回值，发送前必须检查权限。
+        if !unsafe { CGPreflightPostEventAccess() } {
+            return Err(AppError::permission_denied(
+                "内容已复制。请在“系统设置 → 隐私与安全性 → 辅助功能”中允许 Omni Tools，然后重试。",
+            ));
+        }
 
-        // 等待焦点切换完成
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        // 未捕获目标时不能把剪切板内容发给任意前台应用。
+        if target == 0 {
+            return Err(AppError::platform("内容已复制，未找到原应用，请手动按 ⌘V 粘贴。"));
+        }
 
-        // Step 2: 优先 CGEventPost 注入，失败则回退到 osascript
-        paste_via_cgevent().or_else(|_| paste_via_osascript())
+        let deadline = Instant::now() + Duration::from_millis(800);
+        let mut was_frontmost = false;
+        while Instant::now() < deadline {
+            // 连续两次确认原应用在前台，避开窗口切换过程。
+            let is_frontmost = frontmost_pid() == Some(target);
+            if was_frontmost && is_frontmost {
+                return paste_via_cgevent();
+            }
+            was_frontmost = is_frontmost;
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        Err(AppError::platform(
+            "内容已复制，原应用未恢复焦点。请切回原输入框按 ⌘V 粘贴。",
+        ))
     }
 }
 
@@ -727,7 +717,7 @@ extern "C" fn do_hide_app(ctx: *mut std::ffi::c_void) {
     use objc2::msg_send;
     unsafe {
         let ctx = &*(ctx as *const HideAppCtx);
-        let _: () = msg_send![ctx.ns_app, setActivationPolicy: ctx.policy];
+        let _: bool = msg_send![ctx.ns_app, setActivationPolicy: ctx.policy];
         let _: () =
             msg_send![ctx.ns_app, hide: std::ptr::null_mut::<objc2::runtime::NSObject>()];
     }
@@ -742,8 +732,9 @@ extern "C" fn do_activate_app(ctx: *mut std::ffi::c_void) {
     use objc2::msg_send;
     unsafe {
         let ctx = &*(ctx as *const ActivateAppCtx);
-        let _: () = msg_send![ctx.ns_app, setActivationPolicy: ctx.policy];
-        let _: i8 = msg_send![ctx.ns_app, activateIgnoringOtherApps: 1i8];
+        paste_impl::remember_target();
+        let _: bool = msg_send![ctx.ns_app, setActivationPolicy: ctx.policy];
+        let _: () = msg_send![ctx.ns_app, activateIgnoringOtherApps: true];
         reapply_app_icon(ctx.ns_app);
     }
 }
@@ -772,8 +763,7 @@ pub fn is_app_active() -> bool {
         if ns_app.is_null() {
             return false;
         }
-        let is_active: i8 = msg_send![ns_app, isActive];
-        is_active != 0
+        msg_send![ns_app, isActive]
     }
 }
 
@@ -795,12 +785,11 @@ pub fn hide_application() -> AppResult<()> {
         let is_main: bool = {
             let thread_cls = objc2::runtime::AnyClass::get(c"NSThread")
                 .ok_or_else(|| AppError::platform("无法获取 NSThread 类"))?;
-            let result: i8 = msg_send![thread_cls, isMainThread];
-            result != 0
+            msg_send![thread_cls, isMainThread]
         };
 
         if is_main {
-            let _: () = msg_send![ns_app, setActivationPolicy: policy];
+            let _: bool = msg_send![ns_app, setActivationPolicy: policy];
             let _: () =
                 msg_send![ns_app, hide: std::ptr::null_mut::<objc2::runtime::NSObject>()];
         } else {
@@ -837,13 +826,13 @@ pub fn activate_application() -> AppResult<()> {
         let is_main: bool = {
             let thread_cls = objc2::runtime::AnyClass::get(c"NSThread")
                 .ok_or_else(|| AppError::platform("无法获取 NSThread 类"))?;
-            let result: i8 = msg_send![thread_cls, isMainThread];
-            result != 0
+            msg_send![thread_cls, isMainThread]
         };
 
         if is_main {
-            let _: () = msg_send![ns_app, setActivationPolicy: policy];
-            let _: i8 = msg_send![ns_app, activateIgnoringOtherApps: 1i8];
+            paste_impl::remember_target();
+            let _: bool = msg_send![ns_app, setActivationPolicy: policy];
+            let _: () = msg_send![ns_app, activateIgnoringOtherApps: true];
             reapply_app_icon(ns_app);
         } else {
             let ctx = ActivateAppCtx { ns_app, policy };

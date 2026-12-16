@@ -39,7 +39,7 @@ pub fn list_clipboard_items(
     ).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn copy_clipboard_item(
     state: State<'_, AppState>,
     id: String,
@@ -48,7 +48,7 @@ pub fn copy_clipboard_item(
     let connection = lock_connection(&state)?;
 
     if auto_paste.unwrap_or(false) {
-        state.clipboard_service.copy_and_paste(&connection, &id)
+        state.clipboard_service.copy_and_paste(connection, &id)
     } else {
         state.clipboard_service.copy_item(&connection, &id)
     }

@@ -206,26 +206,24 @@ impl SearchService {
         clipboard: &ClipboardService,
         quick_link: &QuickLinkService,
         app_shortcut: &AppShortcutService,
-        connection: &rusqlite::Connection,
+        connection: std::sync::MutexGuard<'_, rusqlite::Connection>,
         quick_link_settings: &QuickLinkSettings,
     ) -> AppResult<()> {
         match result.action {
             SearchAction::CopyClipboard => {
                 if auto_paste {
-                    clipboard
-                        .copy_and_paste(connection, &result.id)
-                        .map(|_| ())?;
+                    clipboard.copy_and_paste(connection, &result.id)?;
                 } else {
-                    clipboard.copy_item(connection, &result.id).map(|_| ())?;
+                    clipboard.copy_item(&connection, &result.id)?;
                 }
                 debug!(id = %result.id, "executed clipboard copy via search");
             }
             SearchAction::OpenUrl => {
-                quick_link.open(connection, &result.id, quick_link_settings)?;
+                quick_link.open(&connection, &result.id, quick_link_settings)?;
                 debug!(id = %result.id, "executed quick link open via search");
             }
             SearchAction::LaunchApp => {
-                app_shortcut.launch(connection, &result.id)?;
+                app_shortcut.launch(&connection, &result.id)?;
                 debug!(id = %result.id, "executed app launch via search");
             }
         }
