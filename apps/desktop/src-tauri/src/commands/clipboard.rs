@@ -92,6 +92,7 @@ fn parse_content_type(value: &str) -> Option<ClipboardContentType> {
         "text" => Some(ClipboardContentType::Text),
         "url" => Some(ClipboardContentType::Url),
         "code" => Some(ClipboardContentType::Code),
+        "image" => Some(ClipboardContentType::Image),
         _ => None,
     }
 }
