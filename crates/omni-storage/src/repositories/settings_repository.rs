@@ -1,21 +1,16 @@
 use chrono::Utc;
-use rusqlite::{params, Connection};
+use rusqlite::params;
 
-use crate::database::map_rusqlite_error;
 use omni_core::{AppResult, AppSettings};
+
+use super::Repositories;
+use crate::database::map_rusqlite_error;
+use omni_application::repositories::SettingsRepository;
 
 const APP_SETTINGS_KEY: &str = "app_settings";
 
-pub struct SettingsRepository<'a> {
-    connection: &'a Connection,
-}
-
-impl<'a> SettingsRepository<'a> {
-    pub fn new(connection: &'a Connection) -> Self {
-        Self { connection }
-    }
-
-    pub fn load(&self) -> AppResult<Option<AppSettings>> {
+impl SettingsRepository for Repositories<'_> {
+    fn load(&self) -> AppResult<Option<AppSettings>> {
         let mut statement = self
             .connection
             .prepare("SELECT value FROM app_settings WHERE key = ?1")
@@ -36,7 +31,7 @@ impl<'a> SettingsRepository<'a> {
         Ok(Some(settings))
     }
 
-    pub fn save(&self, settings: &AppSettings) -> AppResult<()> {
+    fn save(&self, settings: &AppSettings) -> AppResult<()> {
         let value = serde_json::to_string(settings)
             .map_err(|error| omni_core::AppError::database(error.to_string()))?;
 
@@ -60,14 +55,15 @@ impl<'a> SettingsRepository<'a> {
 #[cfg(test)]
 mod tests {
     use crate::open_in_memory_database;
-    use omni_core::AppSettings;
+    use omni_application::SettingsService;
+    use omni_core::{AppSettings, TargetPlatform};
 
     use super::SettingsRepository;
 
     #[test]
     fn should_save_and_load_settings() {
         let connection = open_in_memory_database().expect("database should open");
-        let repository = SettingsRepository::new(&connection);
+        let repository = connection.repositories().unwrap();
         let settings = AppSettings::default();
 
         repository.save(&settings).expect("settings should save");
@@ -77,5 +73,19 @@ mod tests {
             .expect("settings should exist");
 
         assert_eq!(loaded, settings);
+    }
+    #[test]
+    fn should_initialize_default_settings_when_empty() {
+        let connection = open_in_memory_database().expect("database should open");
+        let service = SettingsService::new();
+
+        let settings = service
+            .load_or_initialize(&connection.repositories().unwrap(), TargetPlatform::MacOs)
+            .expect("settings should initialize");
+
+        assert_eq!(
+            settings.hotkeys.open_search.as_deref(),
+            Some("Option+Space")
+        );
     }
 }

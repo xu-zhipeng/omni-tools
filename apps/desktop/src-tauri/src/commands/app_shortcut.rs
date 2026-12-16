@@ -1,18 +1,8 @@
-use std::sync::MutexGuard;
-
-use rusqlite::Connection;
 use tauri::State;
 
 use crate::state::AppState;
-use omni_core::{AppError, AppShortcut, CreateAppShortcutInput, UpdateAppShortcutInput};
-use omni_platform::AppMetadata;
-
-fn lock_connection(state: &AppState) -> Result<MutexGuard<'_, Connection>, String> {
-    state
-        .connection
-        .lock()
-        .map_err(|_| AppError::database("数据库连接状态异常").to_string())
-}
+use omni_core::{AppShortcut, CreateAppShortcutInput, UpdateAppShortcutInput};
+use omni_application::platform::AppMetadata;
 
 #[tauri::command]
 pub fn list_app_shortcuts(
@@ -23,11 +13,11 @@ pub fn list_app_shortcuts(
     limit: Option<usize>,
     offset: Option<usize>,
 ) -> Result<Vec<AppShortcut>, String> {
-    let connection = lock_connection(&state)?;
+    let repositories = state.repositories()?;
     state
         .app_shortcut_service
         .list(
-            &connection,
+            &repositories,
             query.as_deref(),
             group.as_deref(),
             enabled_only.unwrap_or(true),
@@ -43,14 +33,14 @@ pub fn create_app_shortcut(
     input: CreateAppShortcutInput,
 ) -> Result<AppShortcut, String> {
     let item = {
-        let connection = lock_connection(&state)?;
+        let repositories = state.repositories()?;
         state
             .app_shortcut_service
-            .create(&connection, input)
+            .create(&repositories, input)
             .map_err(|e| e.to_string())?
     };
 
-    // connection dropped above; now safe to re-lock for hotkey refresh
+    // 写入结束后再重新读取快捷键，避免重复获取同一连接。
     state.refresh_app_hotkeys().map_err(|e| e.to_string())?;
 
     Ok(item)
@@ -63,14 +53,14 @@ pub fn update_app_shortcut(
     input: UpdateAppShortcutInput,
 ) -> Result<AppShortcut, String> {
     let item = {
-        let connection = lock_connection(&state)?;
+        let repositories = state.repositories()?;
         state
             .app_shortcut_service
-            .update(&connection, &id, input)
+            .update(&repositories, &id, input)
             .map_err(|e| e.to_string())?
     };
 
-    // connection dropped above; now safe to re-lock for hotkey refresh
+    // 写入结束后再重新读取快捷键，避免重复获取同一连接。
     state.refresh_app_hotkeys().map_err(|e| e.to_string())?;
 
     Ok(item)
@@ -82,14 +72,14 @@ pub fn delete_app_shortcut(
     id: String,
 ) -> Result<(), String> {
     {
-        let connection = lock_connection(&state)?;
+        let repositories = state.repositories()?;
         state
             .app_shortcut_service
-            .delete(&connection, &id)
+            .delete(&repositories, &id)
             .map_err(|e| e.to_string())?;
     }
 
-    // connection dropped above; now safe to re-lock for hotkey refresh
+    // 写入结束后再重新读取快捷键，避免重复获取同一连接。
     state.refresh_app_hotkeys().map_err(|e| e.to_string())?;
 
     Ok(())
@@ -100,10 +90,10 @@ pub fn launch_app_shortcut(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<AppShortcut, String> {
-    let connection = lock_connection(&state)?;
+    let repositories = state.repositories()?;
     state
         .app_shortcut_service
-        .launch(&connection, &id)
+        .launch(&repositories, &id)
         .map_err(|e| e.to_string())
 }
 

@@ -1,19 +1,14 @@
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, OptionalExtension, Row};
 
-use crate::database::map_rusqlite_error;
 use omni_core::{AppResult, QuickLink};
 
-pub struct QuickLinkRepository<'a> {
-    connection: &'a Connection,
-}
+use crate::database::map_rusqlite_error;
+use super::Repositories;
+use omni_application::repositories::QuickLinkRepository;
 
-impl<'a> QuickLinkRepository<'a> {
-    pub fn new(connection: &'a Connection) -> Self {
-        Self { connection }
-    }
-
-    pub fn save(&self, item: &QuickLink) -> AppResult<()> {
+impl QuickLinkRepository for Repositories<'_> {
+    fn save(&self, item: &QuickLink) -> AppResult<()> {
         self.connection
             .execute(
                 r#"
@@ -43,7 +38,7 @@ impl<'a> QuickLinkRepository<'a> {
         Ok(())
     }
 
-    pub fn find_by_id(&self, id: &str) -> AppResult<Option<QuickLink>> {
+    fn find_by_id(&self, id: &str) -> AppResult<Option<QuickLink>> {
         self.connection
             .query_row(
                 "SELECT id, name, url, icon_path, aliases, group_name, description, enabled, sort_weight, open_count, last_opened_at, created_at, updated_at FROM quick_links WHERE id = ?1 LIMIT 1",
@@ -54,7 +49,7 @@ impl<'a> QuickLinkRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
-    pub fn count_by_icon_path(&self, icon_path: &str) -> AppResult<i64> {
+    fn count_by_icon_path(&self, icon_path: &str) -> AppResult<i64> {
         self.connection
             .query_row(
                 "SELECT COUNT(*) FROM quick_links WHERE icon_path = ?1",
@@ -64,22 +59,7 @@ impl<'a> QuickLinkRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
-    pub fn list_enabled(&self) -> AppResult<Vec<QuickLink>> {
-        let mut statement = self
-            .connection
-            .prepare(
-                "SELECT id, name, url, icon_path, aliases, group_name, description, enabled, sort_weight, open_count, last_opened_at, created_at, updated_at FROM quick_links WHERE enabled = 1 ORDER BY sort_weight DESC, updated_at DESC",
-            )
-            .map_err(map_rusqlite_error)?;
-
-        let rows = statement
-            .query_map([], map_quick_link)
-            .map_err(map_rusqlite_error)?;
-
-        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite_error)
-    }
-
-    pub fn delete_by_id(&self, id: &str) -> AppResult<()> {
+    fn delete_by_id(&self, id: &str) -> AppResult<()> {
         self.connection
             .execute("DELETE FROM quick_links WHERE id = ?1", [id])
             .map_err(map_rusqlite_error)?;
@@ -87,7 +67,7 @@ impl<'a> QuickLinkRepository<'a> {
         Ok(())
     }
 
-    pub fn record_opened(&self, id: &str, last_opened_at: DateTime<Utc>) -> AppResult<()> {
+    fn record_opened(&self, id: &str, last_opened_at: DateTime<Utc>) -> AppResult<()> {
         self.connection
             .execute(
                 r#"
@@ -104,7 +84,7 @@ impl<'a> QuickLinkRepository<'a> {
         Ok(())
     }
 
-    pub fn list_all(&self) -> AppResult<Vec<QuickLink>> {
+    fn list_all(&self) -> AppResult<Vec<QuickLink>> {
         let mut statement = self
             .connection
             .prepare(
@@ -119,7 +99,7 @@ impl<'a> QuickLinkRepository<'a> {
         rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite_error)
     }
 
-    pub fn search(
+    fn search(
         &self,
         query: Option<&str>,
         group: Option<&str>,

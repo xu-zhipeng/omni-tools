@@ -37,6 +37,26 @@ pub struct AppShortcutExportItem {
     pub sort_weight: i32,
 }
 
+impl QuickLinkExportItem {
+    /// 预览和实际导入使用同一冲突规则。
+    pub fn conflicts_with(&self, existing: &super::QuickLink) -> bool {
+        self.name.eq_ignore_ascii_case(&existing.name)
+            && self.url.eq_ignore_ascii_case(&existing.url)
+    }
+}
+
+impl AppShortcutExportItem {
+    /// 名称相同，且标识或路径至少有一项存在并相同。
+    pub fn conflicts_with(&self, existing: &super::AppShortcut) -> bool {
+        let same = |left: &Option<String>, right: &Option<String>| {
+            matches!((left, right), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b))
+        };
+        self.name.eq_ignore_ascii_case(&existing.name)
+            && (same(&self.app_identifier, &existing.app_identifier)
+                || same(&self.app_path, &existing.app_path))
+    }
+}
+
 /// 导入冲突处理策略
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]

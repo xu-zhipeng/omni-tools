@@ -2463,16 +2463,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "omni-application"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "omni-core",
+ "serde",
+ "tracing",
+]
+
+[[package]]
 name = "omni-core"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "chrono",
  "serde",
- "serde_json",
  "sha2",
  "thiserror 1.0.69",
- "tracing",
  "url",
 ]
 
@@ -2480,15 +2487,14 @@ dependencies = [
 name = "omni-platform"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "image",
  "objc2",
  "objc2-foundation",
+ "omni-application",
  "omni-core",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
  "tracing",
+ "ureq",
+ "url",
  "windows 0.58.0",
  "zbus",
 ]
@@ -2497,27 +2503,22 @@ dependencies = [
 name = "omni-storage"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "chrono",
  "directories",
+ "omni-application",
  "omni-core",
  "rusqlite",
- "serde",
  "serde_json",
- "thiserror 1.0.69",
- "tracing",
 ]
 
 [[package]]
 name = "omni-tools-desktop"
 version = "0.1.0"
 dependencies = [
- "chrono",
+ "omni-application",
  "omni-core",
  "omni-platform",
  "omni-storage",
- "rusqlite",
- "serde",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -2525,8 +2526,6 @@ dependencies = [
  "tauri-plugin-dialog",
  "tracing",
  "tracing-subscriber",
- "ureq",
- "url",
 ]
 
 [[package]]

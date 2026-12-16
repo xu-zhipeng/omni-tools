@@ -1,19 +1,14 @@
 use chrono::{DateTime, Duration, Utc};
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, OptionalExtension, Row};
 
-use crate::database::map_rusqlite_error;
 use omni_core::{AppResult, ClipboardContentType, ClipboardItem};
 
-pub struct ClipboardRepository<'a> {
-    connection: &'a Connection,
-}
+use crate::database::map_rusqlite_error;
+use super::Repositories;
+use omni_application::repositories::ClipboardRepository;
 
-impl<'a> ClipboardRepository<'a> {
-    pub fn new(connection: &'a Connection) -> Self {
-        Self { connection }
-    }
-
-    pub fn upsert(&self, item: &ClipboardItem) -> AppResult<()> {
+impl ClipboardRepository for Repositories<'_> {
+    fn upsert(&self, item: &ClipboardItem) -> AppResult<()> {
         self.connection
             .execute(
                 r#"
@@ -50,7 +45,18 @@ impl<'a> ClipboardRepository<'a> {
         Ok(())
     }
 
-    pub fn find_by_hash(&self, content_hash: &str) -> AppResult<Option<ClipboardItem>> {
+    fn find_by_id(&self, id: &str) -> AppResult<Option<ClipboardItem>> {
+        self.connection
+            .query_row(
+                "SELECT id, content_type, content, content_hash, preview, image_path, source_app, is_favorite, created_at, updated_at, last_used_at, use_count FROM clipboard_items WHERE id = ?1 LIMIT 1",
+                [id],
+                map_clipboard_item,
+            )
+            .optional()
+            .map_err(map_rusqlite_error)
+    }
+
+    fn find_by_hash(&self, content_hash: &str) -> AppResult<Option<ClipboardItem>> {
         self.connection
             .query_row(
                 "SELECT id, content_type, content, content_hash, preview, image_path, source_app, is_favorite, created_at, updated_at, last_used_at, use_count FROM clipboard_items WHERE content_hash = ?1 LIMIT 1",
@@ -61,23 +67,7 @@ impl<'a> ClipboardRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
-    pub fn list_recent(&self, limit: usize) -> AppResult<Vec<ClipboardItem>> {
-        let mut statement = self
-            .connection
-            .prepare(
-                "SELECT id, content_type, content, content_hash, preview, image_path, source_app, is_favorite, created_at, updated_at, last_used_at, use_count FROM clipboard_items ORDER BY updated_at DESC LIMIT ?1",
-            )
-            .map_err(map_rusqlite_error)?;
-
-        let rows = statement
-            .query_map([limit as i64], map_clipboard_item)
-            .map_err(map_rusqlite_error)?;
-
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(map_rusqlite_error)
-    }
-
-    pub fn list_image_paths(&self) -> AppResult<Vec<String>> {
+    fn list_image_paths(&self) -> AppResult<Vec<String>> {
         let mut statement = self
             .connection
             .prepare("SELECT image_path FROM clipboard_items WHERE image_path IS NOT NULL")
@@ -91,7 +81,7 @@ impl<'a> ClipboardRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
-    pub fn list_non_favorite_image_paths(&self) -> AppResult<Vec<String>> {
+    fn list_non_favorite_image_paths(&self) -> AppResult<Vec<String>> {
         let mut statement = self
             .connection
             .prepare(
@@ -107,7 +97,7 @@ impl<'a> ClipboardRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
-    pub fn delete_by_id(&self, id: &str) -> AppResult<()> {
+    fn delete_by_id(&self, id: &str) -> AppResult<()> {
         self.connection
             .execute("DELETE FROM clipboard_items WHERE id = ?1", [id])
             .map_err(map_rusqlite_error)?;
@@ -115,7 +105,7 @@ impl<'a> ClipboardRepository<'a> {
         Ok(())
     }
 
-    pub fn set_favorite(&self, id: &str, is_favorite: bool) -> AppResult<()> {
+    fn set_favorite(&self, id: &str, is_favorite: bool) -> AppResult<()> {
         self.connection
             .execute(
                 "UPDATE clipboard_items SET is_favorite = ?2, updated_at = ?3 WHERE id = ?1",
@@ -126,7 +116,7 @@ impl<'a> ClipboardRepository<'a> {
         Ok(())
     }
 
-    pub fn clear_all(&self) -> AppResult<()> {
+    fn clear_all(&self) -> AppResult<()> {
         self.connection
             .execute("DELETE FROM clipboard_items", [])
             .map_err(map_rusqlite_error)?;
@@ -134,7 +124,7 @@ impl<'a> ClipboardRepository<'a> {
         Ok(())
     }
 
-    pub fn clear_non_favorite(&self) -> AppResult<()> {
+    fn clear_non_favorite(&self) -> AppResult<()> {
         self.connection
             .execute("DELETE FROM clipboard_items WHERE is_favorite = 0", [])
             .map_err(map_rusqlite_error)?;
@@ -142,7 +132,7 @@ impl<'a> ClipboardRepository<'a> {
         Ok(())
     }
 
-    pub fn cleanup_expired_non_favorite(&self, retention_days: u32) -> AppResult<usize> {
+    fn cleanup_expired_non_favorite(&self, retention_days: u32) -> AppResult<usize> {
         let cutoff = (Utc::now() - Duration::days(retention_days as i64)).to_rfc3339();
         self.connection
             .execute(
@@ -152,7 +142,7 @@ impl<'a> ClipboardRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
-    pub fn trim_non_favorite_to_max_records(&self, max_records: u32) -> AppResult<usize> {
+    fn trim_non_favorite_to_max_records(&self, max_records: u32) -> AppResult<usize> {
         let total_count: i64 = self
             .connection
             .query_row("SELECT COUNT(*) FROM clipboard_items", [], |row| row.get(0))
@@ -180,7 +170,7 @@ impl<'a> ClipboardRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
-    pub fn search(
+    fn search(
         &self,
         query: Option<&str>,
         content_type: Option<ClipboardContentType>,
@@ -242,11 +232,6 @@ impl<'a> ClipboardRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
-    pub fn count_items(&self) -> AppResult<i64> {
-        self.connection
-            .query_row("SELECT COUNT(*) FROM clipboard_items", [], |row| row.get(0))
-            .map_err(map_rusqlite_error)
-    }
 }
 
 fn map_clipboard_item(row: &Row<'_>) -> rusqlite::Result<ClipboardItem> {
@@ -326,7 +311,7 @@ mod tests {
     #[test]
     fn should_find_item_by_hash() {
         let connection = open_in_memory_database().expect("database should open");
-        let repository = ClipboardRepository::new(&connection);
+        let repository = connection.repositories().unwrap();
         let item = sample_item("1", "hash-1", false, Utc::now());
 
         repository.upsert(&item).expect("item should save");
@@ -341,7 +326,7 @@ mod tests {
     #[test]
     fn should_clear_only_non_favorite_items() {
         let connection = open_in_memory_database().expect("database should open");
-        let repository = ClipboardRepository::new(&connection);
+        let repository = connection.repositories().unwrap();
 
         repository
             .upsert(&sample_item("1", "hash-1", false, Utc::now()))
@@ -354,7 +339,7 @@ mod tests {
             .clear_non_favorite()
             .expect("clear non-favorite should succeed");
 
-        let items = repository.list_recent(10).expect("list should succeed");
+        let items = repository.search(None, None, false, None, 10, 0).expect("list should succeed");
         assert_eq!(items.len(), 1);
         assert!(items[0].is_favorite);
     }
@@ -362,7 +347,7 @@ mod tests {
     #[test]
     fn should_cleanup_expired_non_favorite_items_but_keep_favorites() {
         let connection = open_in_memory_database().expect("database should open");
-        let repository = ClipboardRepository::new(&connection);
+        let repository = connection.repositories().unwrap();
         let old_time = Utc::now() - Duration::days(40);
 
         repository
@@ -377,7 +362,7 @@ mod tests {
             .expect("cleanup should succeed");
 
         assert_eq!(deleted, 1);
-        let items = repository.list_recent(10).expect("list should succeed");
+        let items = repository.search(None, None, false, None, 10, 0).expect("list should succeed");
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].id, "2");
     }
