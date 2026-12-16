@@ -1,7 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
-mod services;
 mod state;
 
 use state::AppState;
@@ -290,9 +289,9 @@ fn trigger_hotkey_action(handle: &tauri::AppHandle, action: &str) {
     // 应用启动快捷键：直接在后端启动，不走前端往返，避免 IPC 不可靠导致启动失败
     if action.starts_with("launch_app:") {
         let app_id = action.strip_prefix("launch_app:").unwrap_or("");
-        match state.connection.lock() {
-            Ok(connection) => {
-                if let Err(e) = state.app_shortcut_service.launch(&connection, app_id) {
+        match state.database.repositories() {
+            Ok(repositories) => {
+                if let Err(e) = state.app_shortcut_service.launch(&repositories, app_id) {
                     tracing::error!(%e, app_id, "应用快捷键启动失败");
                 }
             }
@@ -358,7 +357,7 @@ fn clipboard_monitor_loop(handle: tauri::AppHandle) {
             Err(_) => continue,
         }
 
-        let connection = match state.connection.lock() {
+        let repositories = match state.database.repositories() {
             Ok(guard) => guard,
             Err(_) => {
                 tracing::warn!("clipboard monitor: database lock poisoned");
@@ -368,7 +367,7 @@ fn clipboard_monitor_loop(handle: tauri::AppHandle) {
 
         let settings = match state
             .settings_service
-            .load_or_initialize(&connection, state.platform)
+            .load_or_initialize(&repositories, state.platform)
         {
             Ok(s) => s.clipboard,
             Err(error) => {
@@ -377,7 +376,7 @@ fn clipboard_monitor_loop(handle: tauri::AppHandle) {
             }
         };
 
-        if let Err(error) = state.clipboard_service.record_if_new(&connection, &settings) {
+        if let Err(error) = state.clipboard_service.record_if_new(&repositories, &settings) {
             tracing::warn!(%error, "clipboard monitor: failed to record clipboard content");
         }
     }

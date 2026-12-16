@@ -4,7 +4,7 @@ use omni_core::{
     validation::{is_modifier_gesture, validate_shortcut_format},
     AppError, AppResult, HotkeySettings,
 };
-use omni_platform::{HotkeyAdapter, HotkeyRegistration};
+use crate::platform::{HotkeyAdapter, HotkeyRegistration};
 use tracing::warn;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,7 +140,7 @@ fn validate_conflicts(registrations: &[HotkeyRegistration]) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use omni_core::{AppResult, HotkeySettings};
-    use omni_platform::{HotkeyAdapter, HotkeyRegistration};
+    use crate::platform::{HotkeyAdapter, HotkeyRegistration};
 
     use super::{AppHotkeyBinding, HotkeyService};
 

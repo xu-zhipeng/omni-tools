@@ -1,9 +1,12 @@
+mod favicon;
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod noop;
-pub mod traits;
 pub mod windows;
+
+pub use favicon::fetch_favicon;
+pub use omni_application::platform as traits;
 
 pub use traits::{
     AppLauncher, AppMetadata, AppMetadataReader, ClipboardAdapter, HotkeyAdapter,

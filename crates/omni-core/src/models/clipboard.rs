@@ -25,3 +25,11 @@ pub struct ClipboardItem {
     pub last_used_at: Option<DateTime<Utc>>,
     pub use_count: u32,
 }
+
+impl ClipboardItem {
+    pub fn mark_used(&mut self, now: DateTime<Utc>) {
+        self.use_count += 1;
+        self.last_used_at = Some(now);
+        self.updated_at = now;
+    }
+}

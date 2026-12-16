@@ -6,12 +6,9 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
-tracing.workspace = true
 chrono.workspace = true
 rusqlite.workspace = true
 directories.workspace = true
+omni-application = { path = "../omni-application" }
 omni-core = { path = "../omni-core" }

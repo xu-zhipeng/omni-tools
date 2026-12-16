@@ -1,25 +1,22 @@
-use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use rusqlite::Connection;
-
-use crate::services::{
-    AppShortcutService, ClipboardService, HotkeyService, QuickLinkService, SettingsService,
+use omni_application::{
+    AppShortcutService, ClipboardService, HotkeyService, QuickLinkService, SearchService, SettingsService,
 };
 use omni_core::{AppResult, AppSettings, TargetPlatform};
 use omni_platform::{
     DefaultAppLauncher, DefaultAppMetadataReader, DefaultClipboardAdapter, DefaultHotkeyAdapter,
     DefaultPasteAdapter, DefaultUrlOpener,
 };
-use omni_storage::open_database;
+use omni_storage::{open_database, Database, Repositories};
 
 pub struct AppState {
     pub app_name: &'static str,
     pub platform: TargetPlatform,
-    pub connection: Mutex<Connection>,
+    pub database: Database,
     pub settings_service: SettingsService,
     pub hotkey_service: Mutex<HotkeyService<DefaultHotkeyAdapter>>,
     pub clipboard_service: ClipboardService,
@@ -33,23 +30,26 @@ pub struct AppState {
 impl AppState {
     pub fn new() -> AppResult<Self> {
         let platform = TargetPlatform::current();
-        let connection = open_database()?;
+        let database = open_database()?;
+        let repositories = database.repositories()?;
         let settings_service = SettingsService::new();
-        let settings = settings_service.load_or_initialize(&connection, platform)?;
+        let settings = settings_service.load_or_initialize(&repositories, platform)?;
 
         let app_shortcut_service = AppShortcutService::new(
             Box::new(DefaultAppLauncher::default()),
             Box::new(DefaultAppMetadataReader::default()),
+            |path| omni_platform::cache_app_icon(path, &omni_storage::icon_cache_dir().ok()?),
         );
 
         let app_bindings = if settings.app_shortcut.enabled {
             app_shortcut_service
-                .collect_hotkey_bindings(&connection)
+                .collect_hotkey_bindings(&repositories)
                 .unwrap_or_default()
         } else {
             Vec::new()
         };
 
+        drop(repositories);
         let mut hotkey_service = HotkeyService::new(DefaultHotkeyAdapter::default());
         hotkey_service.refresh_hotkeys(&settings.hotkeys, &app_bindings)?;
 
@@ -60,12 +60,15 @@ impl AppState {
             cache_dir,
         );
 
-        let quick_link_service = QuickLinkService::new(Box::new(DefaultUrlOpener::default()));
+        let quick_link_service = QuickLinkService::new(
+            Box::new(DefaultUrlOpener::default()),
+            |url| omni_platform::fetch_favicon(url, &omni_storage::icon_cache_dir()?),
+        );
 
         Ok(Self {
             app_name: omni_core::APP_NAME,
             platform,
-            connection: Mutex::new(connection),
+            database,
             settings_service,
             hotkey_service: Mutex::new(hotkey_service),
             clipboard_service,
@@ -77,28 +80,34 @@ impl AppState {
         })
     }
 
+    pub fn repositories(&self) -> Result<Repositories<'_>, String> {
+        self.database.repositories().map_err(|error| error.to_string())
+    }
+
+    pub fn search_service(&self) -> SearchService<'_> {
+        SearchService {
+            clipboard: &self.clipboard_service,
+            quick_link: &self.quick_link_service,
+            app_shortcut: &self.app_shortcut_service,
+        }
+    }
+
     pub fn load_settings(&self) -> AppResult<AppSettings> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| omni_core::AppError::database("数据库连接状态异常"))?;
+        let repositories = self.database.repositories()?;
         self.settings_service
-            .load_or_initialize(&connection, self.platform)
+            .load_or_initialize(&repositories, self.platform)
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> AppResult<AppSettings> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| omni_core::AppError::database("数据库连接状态异常"))?;
+        let repositories = self.database.repositories()?;
 
         let saved = self
             .settings_service
-            .update_settings(&connection, settings)?;
+            .update_settings(&repositories, settings)?;
 
         let app_bindings = if saved.app_shortcut.enabled {
             self.app_shortcut_service
-                .collect_hotkey_bindings(&connection)?
+                .collect_hotkey_bindings(&repositories)?
         } else {
             Vec::new()
         };
@@ -109,10 +118,12 @@ impl AppState {
             .refresh_hotkeys(&saved.hotkeys, &app_bindings)?;
 
         self.clipboard_service
-            .run_cleanup(&connection, &saved.clipboard)?;
+            .run_cleanup(&repositories, &saved.clipboard)?;
 
         // 清理孤儿图标缓存文件
-        let _ = self.run_icon_cleanup(&connection);
+        if let Err(error) = self.run_icon_cleanup(&repositories) {
+            tracing::warn!(%error, "清理图标缓存失败");
+        }
 
         // 通知快捷键监听线程重新注册
         if let Some(tx) = self.hotkey_reload_tx.lock().unwrap().as_ref() {
@@ -123,18 +134,15 @@ impl AppState {
     }
 
     pub fn refresh_app_hotkeys(&self) -> AppResult<()> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| omni_core::AppError::database("数据库连接状态异常"))?;
+        let repositories = self.database.repositories()?;
 
         let settings = self
             .settings_service
-            .load_or_initialize(&connection, self.platform)?;
+            .load_or_initialize(&repositories, self.platform)?;
 
         let app_bindings = if settings.app_shortcut.enabled {
             self.app_shortcut_service
-                .collect_hotkey_bindings(&connection)?
+                .collect_hotkey_bindings(&repositories)?
         } else {
             Vec::new()
         };
@@ -153,17 +161,14 @@ impl AppState {
     }
 
     pub fn reset_settings(&self) -> AppResult<AppSettings> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| omni_core::AppError::database("数据库连接状态异常"))?;
+        let repositories = self.database.repositories()?;
         let reset = self
             .settings_service
-            .reset_to_default(&connection, self.platform)?;
+            .reset_to_default(&repositories, self.platform)?;
 
         let app_bindings = self
             .app_shortcut_service
-            .collect_hotkey_bindings(&connection)?;
+            .collect_hotkey_bindings(&repositories)?;
 
         self.hotkey_service
             .lock()
@@ -179,35 +184,10 @@ impl AppState {
     }
 
     /// 扫描 icons/ 缓存目录，删除未被任何数据库记录引用的孤儿图标文件。
-    fn run_icon_cleanup(&self, connection: &Connection) -> AppResult<()> {
+    fn run_icon_cleanup(&self, repositories: &Repositories<'_>) -> AppResult<()> {
         let cache_dir = omni_storage::icon_cache_dir()?;
 
-        // 收集所有被引用的图标路径
-        let mut referenced: HashSet<String> = HashSet::new();
-
-        let mut stmt = connection
-            .prepare("SELECT icon_path FROM app_shortcuts WHERE icon_path IS NOT NULL")
-            .map_err(|e| omni_core::AppError::database(e.to_string()))?;
-        let rows = stmt
-            .query_map([], |row| row.get::<_, Option<String>>(0))
-            .map_err(|e| omni_core::AppError::database(e.to_string()))?;
-        for row in rows.flatten() {
-            if let Some(path) = row {
-                referenced.insert(path);
-            }
-        }
-
-        let mut stmt = connection
-            .prepare("SELECT icon_path FROM quick_links WHERE icon_path IS NOT NULL")
-            .map_err(|e| omni_core::AppError::database(e.to_string()))?;
-        let rows = stmt
-            .query_map([], |row| row.get::<_, Option<String>>(0))
-            .map_err(|e| omni_core::AppError::database(e.to_string()))?;
-        for row in rows.flatten() {
-            if let Some(path) = row {
-                referenced.insert(path);
-            }
-        }
+        let referenced = repositories.referenced_icons()?;
 
         // 扫描目录，删除未引用的文件
         if let Ok(entries) = std::fs::read_dir(&cache_dir) {

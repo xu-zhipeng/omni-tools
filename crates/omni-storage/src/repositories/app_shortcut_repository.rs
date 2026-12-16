@@ -1,19 +1,14 @@
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, OptionalExtension, Row};
 
-use crate::database::map_rusqlite_error;
 use omni_core::{AppResult, AppShortcut};
 
-pub struct AppShortcutRepository<'a> {
-    connection: &'a Connection,
-}
+use crate::database::map_rusqlite_error;
+use super::Repositories;
+use omni_application::repositories::AppShortcutRepository;
 
-impl<'a> AppShortcutRepository<'a> {
-    pub fn new(connection: &'a Connection) -> Self {
-        Self { connection }
-    }
-
-    pub fn save(&self, item: &AppShortcut) -> AppResult<()> {
+impl AppShortcutRepository for Repositories<'_> {
+    fn save(&self, item: &AppShortcut) -> AppResult<()> {
         self.connection
             .execute(
                 r#"
@@ -46,7 +41,7 @@ impl<'a> AppShortcutRepository<'a> {
         Ok(())
     }
 
-    pub fn find_by_id(&self, id: &str) -> AppResult<Option<AppShortcut>> {
+    fn find_by_id(&self, id: &str) -> AppResult<Option<AppShortcut>> {
         self.connection
             .query_row(
                 "SELECT id, name, app_path, app_identifier, icon_path, aliases, group_name, description, enabled, hotkey, sort_weight, launch_count, last_launched_at, created_at, updated_at FROM app_shortcuts WHERE id = ?1 LIMIT 1",
@@ -57,18 +52,7 @@ impl<'a> AppShortcutRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
-    pub fn find_by_hotkey(&self, hotkey: &str) -> AppResult<Option<AppShortcut>> {
-        self.connection
-            .query_row(
-                "SELECT id, name, app_path, app_identifier, icon_path, aliases, group_name, description, enabled, hotkey, sort_weight, launch_count, last_launched_at, created_at, updated_at FROM app_shortcuts WHERE hotkey = ?1 AND enabled = 1 LIMIT 1",
-                [hotkey],
-                map_app_shortcut,
-            )
-            .optional()
-            .map_err(map_rusqlite_error)
-    }
-
-    pub fn count_by_icon_path(&self, icon_path: &str) -> AppResult<i64> {
+    fn count_by_icon_path(&self, icon_path: &str) -> AppResult<i64> {
         self.connection
             .query_row(
                 "SELECT COUNT(*) FROM app_shortcuts WHERE icon_path = ?1",
@@ -78,23 +62,7 @@ impl<'a> AppShortcutRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
-    pub fn list_enabled(&self) -> AppResult<Vec<AppShortcut>> {
-        let mut statement = self
-            .connection
-            .prepare(
-                "SELECT id, name, app_path, app_identifier, icon_path, aliases, group_name, description, enabled, hotkey, sort_weight, launch_count, last_launched_at, created_at, updated_at FROM app_shortcuts WHERE enabled = 1 ORDER BY sort_weight DESC, updated_at DESC",
-            )
-            .map_err(map_rusqlite_error)?;
-
-        let rows = statement
-            .query_map([], map_app_shortcut)
-            .map_err(map_rusqlite_error)?;
-
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(map_rusqlite_error)
-    }
-
-    pub fn delete_by_id(&self, id: &str) -> AppResult<()> {
+    fn delete_by_id(&self, id: &str) -> AppResult<()> {
         self.connection
             .execute("DELETE FROM app_shortcuts WHERE id = ?1", [id])
             .map_err(map_rusqlite_error)?;
@@ -102,7 +70,7 @@ impl<'a> AppShortcutRepository<'a> {
         Ok(())
     }
 
-    pub fn record_launched(&self, id: &str, launched_at: DateTime<Utc>) -> AppResult<()> {
+    fn record_launched(&self, id: &str, launched_at: DateTime<Utc>) -> AppResult<()> {
         self.connection
             .execute(
                 r#"
@@ -119,7 +87,7 @@ impl<'a> AppShortcutRepository<'a> {
         Ok(())
     }
 
-    pub fn list_all(&self) -> AppResult<Vec<AppShortcut>> {
+    fn list_all(&self) -> AppResult<Vec<AppShortcut>> {
         let mut statement = self
             .connection
             .prepare(
@@ -135,7 +103,7 @@ impl<'a> AppShortcutRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
-    pub fn list_enabled_with_hotkey(&self) -> AppResult<Vec<AppShortcut>> {
+    fn list_enabled_with_hotkey(&self) -> AppResult<Vec<AppShortcut>> {
         let mut statement = self
             .connection
             .prepare(
@@ -151,7 +119,7 @@ impl<'a> AppShortcutRepository<'a> {
             .map_err(map_rusqlite_error)
     }
 
-    pub fn search(
+    fn search(
         &self,
         query: Option<&str>,
         group: Option<&str>,

@@ -12,7 +12,8 @@ Omni Tools 是一个面向开发者与效率用户的跨平台桌面效率工具
 
 - `apps/desktop`：桌面端前端工程
 - `apps/desktop/src-tauri`：Tauri Rust 入口与桌面壳
-- `crates/omni-core`：核心业务逻辑
+- `crates/omni-core`：领域模型、校验和搜索评分
+- `crates/omni-application`：应用服务、仓储接口和平台接口
 - `crates/omni-storage`：SQLite 与存储层
 - `crates/omni-platform`：平台能力适配层
 - `docs`：产品、架构与变更文档

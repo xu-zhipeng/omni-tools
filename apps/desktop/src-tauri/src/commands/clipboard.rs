@@ -1,17 +1,8 @@
-use std::sync::MutexGuard;
-
-use rusqlite::Connection;
 use tauri::State;
 
 use crate::state::AppState;
-use omni_core::{AppError, ClipboardContentType, ClipboardItem};
-
-fn lock_connection(state: &AppState) -> Result<MutexGuard<'_, Connection>, String> {
-    state
-        .connection
-        .lock()
-        .map_err(|_| AppError::database("数据库连接状态异常").to_string())
-}
+use omni_application::ClipboardFilter;
+use omni_core::{ClipboardContentType, ClipboardItem};
 
 #[tauri::command]
 pub fn list_clipboard_items(
@@ -23,20 +14,23 @@ pub fn list_clipboard_items(
     limit: Option<usize>,
     offset: Option<usize>,
 ) -> Result<Vec<ClipboardItem>, String> {
-    let connection = lock_connection(&state)?;
-    let ct = content_type
-        .as_deref()
-        .and_then(parse_content_type);
+    let repositories = state.repositories()?;
+    let filter = ClipboardFilter {
+        query: query.as_deref(),
+        content_type: content_type.as_deref().and_then(parse_content_type),
+        favorite_only: favorite_only.unwrap_or(false),
+        time_range: time_range.as_deref(),
+    };
 
-    state.clipboard_service.list_items(
-        &connection,
-        query.as_deref(),
-        ct,
-        favorite_only.unwrap_or(false),
-        time_range.as_deref(),
-        limit.unwrap_or(50),
-        offset.unwrap_or(0),
-    ).map_err(|e| e.to_string())
+    state
+        .clipboard_service
+        .list_items(
+            &repositories,
+            filter,
+            limit.unwrap_or(50),
+            offset.unwrap_or(0),
+        )
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -45,33 +39,31 @@ pub fn copy_clipboard_item(
     id: String,
     auto_paste: Option<bool>,
 ) -> Result<ClipboardItem, String> {
-    let connection = lock_connection(&state)?;
+    let repositories = state.repositories()?;
 
     if auto_paste.unwrap_or(false) {
-        state.clipboard_service.copy_and_paste(connection, &id)
+        state.clipboard_service.copy_and_paste(repositories, &id)
     } else {
-        state.clipboard_service.copy_item(&connection, &id)
+        state.clipboard_service.copy_item(&repositories, &id)
     }
     .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn delete_clipboard_item(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
-    let connection = lock_connection(&state)?;
-    state.clipboard_service.delete_item(&connection, &id)
+pub fn delete_clipboard_item(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let repositories = state.repositories()?;
+    state
+        .clipboard_service
+        .delete_item(&repositories, &id)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn toggle_clipboard_favorite(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<bool, String> {
-    let connection = lock_connection(&state)?;
-    state.clipboard_service.toggle_favorite(&connection, &id)
+pub fn toggle_clipboard_favorite(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    let repositories = state.repositories()?;
+    state
+        .clipboard_service
+        .toggle_favorite(&repositories, &id)
         .map_err(|e| e.to_string())
 }
 
@@ -80,19 +72,16 @@ pub fn clear_clipboard_history(
     state: State<'_, AppState>,
     mode: Option<String>,
 ) -> Result<(), String> {
-    let connection = lock_connection(&state)?;
+    let repositories = state.repositories()?;
     match mode.as_deref() {
-        Some("all") => state.clipboard_service.clear_all(&connection),
-        _ => state.clipboard_service.clear_non_favorite(&connection),
+        Some("all") => state.clipboard_service.clear_all(&repositories),
+        _ => state.clipboard_service.clear_non_favorite(&repositories),
     }
     .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn set_clipboard_paused(
-    state: State<'_, AppState>,
-    paused: bool,
-) -> Result<bool, String> {
+pub fn set_clipboard_paused(state: State<'_, AppState>, paused: bool) -> Result<bool, String> {
     state.clipboard_service.set_paused(paused);
     Ok(state.clipboard_service.is_paused())
 }

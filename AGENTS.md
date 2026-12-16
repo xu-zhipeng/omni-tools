@@ -196,6 +196,7 @@ Omni Tools 是一个面向开发者与效率用户的跨平台桌面效率工具
 - `apps/desktop/src-tauri`：Tauri Rust 入口、command、窗口、托盘、应用状态。
 - `apps/desktop/src`：React + TypeScript 前端 UI。
 - `crates/omni-core`：核心业务逻辑和领域模型。
+- `crates/omni-application`：用例编排、仓储和平台接口。应用服务只使用接口，SQLite 连接和数据库锁由存储层管理。
 - `crates/omni-storage`：SQLite 访问、迁移、repository。
 - `crates/omni-platform`：macOS / Windows / Linux 平台能力适配。
 - `docs`：需求、技术架构、设计决策等文档。
@@ -254,9 +255,10 @@ Omni Tools 是一个面向开发者与效率用户的跨平台桌面效率工具
 
 ### 多模块结构
 
-项目应按“桌面壳 + 核心业务 + 存储 + 平台适配”组织：
+项目应按“桌面壳 + 应用服务 + 核心业务 + 存储 + 平台适配”组织：
 
-- 桌面壳负责窗口、托盘、Tauri command、系统集成。
+- 桌面壳负责窗口、托盘、Tauri command、系统集成和依赖组装。
+- 应用服务负责用例编排，调用领域规则和仓储、平台接口。
 - 核心业务负责剪切板规则、网页快开规则、应用快捷启动规则、统一搜索评分、设置策略。
 - 存储模块负责 SQLite schema、migration、repository。
 - 平台适配模块负责系统差异能力，避免平台逻辑污染业务层。

@@ -1,6 +1,8 @@
+pub mod clipboard;
 pub mod errors;
 pub mod hash;
 pub mod models;
+pub mod ranking;
 pub mod validation;
 
 pub const APP_NAME: &str = "Omni Tools";
