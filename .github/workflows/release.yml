@@ -1,0 +1,108 @@
+name: Desktop Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.event_name == 'workflow_dispatch' && 'preview' || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis msi
+            platform: windows-x64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: dmg
+            platform: macos-arm64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: dmg
+            platform: macos-x64
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@12.6.0
+      - run: rustup target add "$TARGET"
+        shell: bash
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/desktop
+      - run: cargo test --workspace --locked
+        if: matrix.platform != 'macos-x64'
+      - name: Build installers
+        working-directory: apps/desktop
+        shell: bash
+        run: pnpm exec tauri build --target "$TARGET" --bundles ${{ matrix.bundles }}
+      - name: Collect installers
+        shell: bash
+        run: |
+          bundle="target/$TARGET/release/bundle"
+          mkdir installers
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp "$bundle"/nsis/*.exe "installers/Omni-Tools-$PLATFORM.exe"
+            cp "$bundle"/msi/*.msi "installers/Omni-Tools-$PLATFORM.msi"
+          else
+            cp "$bundle"/dmg/*.dmg "installers/Omni-Tools-$PLATFORM.dmg"
+          fi
+      - uses: actions/upload-artifact@v6
+        with:
+          name: installers-${{ matrix.platform }}
+          path: installers/
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: installers-*
+          merge-multiple: true
+          path: installers
+      - name: Publish or replace installers
+        working-directory: installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && 'preview' || github.ref_name }}
+        shell: bash
+        run: |
+          files=(Omni-Tools-windows-x64.{exe,msi} Omni-Tools-macos-{arm64,x64}.dmg)
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          files+=(SHA256SUMS.txt)
+
+          if gh release view "$TAG" > /dev/null; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+            if [[ "$TAG" == preview ]]; then
+              gh api --method PATCH "repos/$GH_REPO/git/refs/tags/preview" \
+                -f sha="$GITHUB_SHA" -F force=true
+            fi
+          elif [[ "$TAG" == preview ]]; then
+            gh release create preview "${files[@]}" --target "$GITHUB_SHA" \
+              --prerelease --title "Omni Tools Preview" --notes "手动构建，重复打包时更新。"
+          else
+            gh release create "$TAG" "${files[@]}" --verify-tag \
+              --title "Omni Tools $TAG" --generate-notes
+          fi
