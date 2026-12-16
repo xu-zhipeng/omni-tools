@@ -8,6 +8,8 @@ mod carbon;
 mod gesture;
 mod keymap;
 
+pub(super) use keymap::parse_accelerator_macos;
+
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::sync::Arc;

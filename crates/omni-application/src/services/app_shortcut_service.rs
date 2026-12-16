@@ -48,47 +48,25 @@ impl AppShortcutService {
         repository: &impl AppShortcutRepository,
         id: &str,
         input: UpdateAppShortcutInput,
-    ) -> AppResult<AppShortcut> {
+    ) -> AppResult<(AppShortcut, Option<String>)> {
         let item = self.get(repository, id)?;
-        // 仅在替换图标时保留旧路径，用于保存后清理缓存。
-        let old_icon_path = input
-            .icon_path
-            .as_ref()
-            .and_then(|_| item.icon_path.clone());
-        let existing = item.updated(input)?;
-        repository.save(&existing)?;
-
-        // 图标路径变更时清理旧缓存文件
-        if let Some(ref old_path) = old_icon_path {
-            if existing.icon_path.as_deref() != Some(old_path) {
-                let remaining = repository.count_by_icon_path(old_path)?;
-                if remaining == 0 {
-                    let _ = std::fs::remove_file(old_path);
-                }
-            }
-        }
-
-        debug!(id = %existing.id, "updated app shortcut");
-
-        Ok(existing)
+        let old_icon = input.icon_path.as_ref().and_then(|_| item.icon_path.clone());
+        let updated = item.updated(input)?;
+        repository.save(&updated)?;
+        let unused = unused_icon(repository, old_icon)?;
+        debug!(id = %updated.id, "updated app shortcut");
+        Ok((updated, unused))
     }
 
-    pub fn delete(&self, repository: &impl AppShortcutRepository, id: &str) -> AppResult<()> {
-        // 获取旧图标路径，在删库前先拿到
+    pub fn delete(
+        &self,
+        repository: &impl AppShortcutRepository,
+        id: &str,
+    ) -> AppResult<Option<String>> {
         let old_icon = repository.find_by_id(id)?.and_then(|item| item.icon_path);
-
         repository.delete_by_id(id)?;
-
-        // 清理不再被引用的图标缓存文件
-        if let Some(ref path) = old_icon {
-            let remaining = repository.count_by_icon_path(path)?;
-            if remaining == 0 {
-                let _ = std::fs::remove_file(path);
-            }
-        }
-
         debug!(id = %id, "deleted app shortcut");
-        Ok(())
+        unused_icon(repository, old_icon)
     }
 
     fn get(&self, repository: &impl AppShortcutRepository, id: &str) -> AppResult<AppShortcut> {
@@ -288,6 +266,19 @@ impl AppShortcutService {
 
         Ok((counts, warnings))
     }
+}
+
+// 事务内只检查引用，提交后再删除文件，避免快捷键冲突回滚时丢失原图标。
+fn unused_icon(
+    repository: &impl AppShortcutRepository,
+    old_icon: Option<String>,
+) -> AppResult<Option<String>> {
+    if let Some(path) = old_icon {
+        if repository.count_by_icon_path(&path)? == 0 {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
 }
 
 fn generate_id() -> String {

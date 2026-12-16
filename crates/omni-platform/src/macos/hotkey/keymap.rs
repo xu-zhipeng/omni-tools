@@ -124,7 +124,7 @@ pub(super) fn macos_key_code(name: &str) -> Option<u16> {
 }
 
 /// 解析快捷键字符串为 macOS 虚拟键码 + NSEvent 修饰键掩码。
-pub(super) fn parse_accelerator_macos(accelerator: &str) -> Result<(u16, u64), String> {
+pub(in crate::macos) fn parse_accelerator_macos(accelerator: &str) -> Result<(u16, u64), String> {
     let parts: Vec<&str> = accelerator.split('+').map(str::trim).collect();
     if parts.is_empty() {
         return Err("空快捷键".into());

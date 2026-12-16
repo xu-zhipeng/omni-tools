@@ -32,18 +32,9 @@ pub fn create_app_shortcut(
     state: State<'_, AppState>,
     input: CreateAppShortcutInput,
 ) -> Result<AppShortcut, String> {
-    let item = {
-        let repositories = state.repositories()?;
-        state
-            .app_shortcut_service
-            .create(&repositories, input)
-            .map_err(|e| e.to_string())?
-    };
-
-    // 写入结束后再重新读取快捷键，避免重复获取同一连接。
-    state.refresh_app_hotkeys().map_err(|e| e.to_string())?;
-
-    Ok(item)
+    state
+        .with_hotkey_update(|repositories| state.app_shortcut_service.create(repositories, input))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -52,18 +43,13 @@ pub fn update_app_shortcut(
     id: String,
     input: UpdateAppShortcutInput,
 ) -> Result<AppShortcut, String> {
-    let item = {
-        let repositories = state.repositories()?;
-        state
-            .app_shortcut_service
-            .update(&repositories, &id, input)
-            .map_err(|e| e.to_string())?
-    };
-
-    // 写入结束后再重新读取快捷键，避免重复获取同一连接。
-    state.refresh_app_hotkeys().map_err(|e| e.to_string())?;
-
-    Ok(item)
+    let (updated, unused_icon) = state
+        .with_hotkey_update(|repositories| {
+            state.app_shortcut_service.update(repositories, &id, input)
+        })
+        .map_err(|e| e.to_string())?;
+    remove_unused_icon(unused_icon);
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -71,18 +57,19 @@ pub fn delete_app_shortcut(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
-    {
-        let repositories = state.repositories()?;
-        state
-            .app_shortcut_service
-            .delete(&repositories, &id)
-            .map_err(|e| e.to_string())?;
-    }
-
-    // 写入结束后再重新读取快捷键，避免重复获取同一连接。
-    state.refresh_app_hotkeys().map_err(|e| e.to_string())?;
-
+    let unused_icon = state
+        .with_hotkey_update(|repositories| state.app_shortcut_service.delete(repositories, &id))
+        .map_err(|e| e.to_string())?;
+    remove_unused_icon(unused_icon);
     Ok(())
+}
+
+fn remove_unused_icon(path: Option<String>) {
+    if let Some(path) = path {
+        if let Err(error) = std::fs::remove_file(path) {
+            tracing::warn!(%error, "清理应用图标缓存失败");
+        }
+    }
 }
 
 #[tauri::command]

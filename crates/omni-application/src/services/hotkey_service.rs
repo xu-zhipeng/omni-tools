@@ -26,13 +26,41 @@ impl<A: HotkeyAdapter> HotkeyService<A> {
         }
     }
 
-    pub fn refresh_hotkeys(
+    /// 启动时兼容旧版本已写入的冲突配置，优先保留全局入口，不改写用户设置。
+    pub fn restore_hotkeys(
         &mut self,
         settings: &HotkeySettings,
         app_bindings: &[AppHotkeyBinding],
     ) -> AppResult<()> {
-        let registrations = collect_registrations(settings, app_bindings)?;
+        let mut registrations = collect_registrations(settings, app_bindings)?;
+        let mut seen = HashSet::new();
+        registrations.retain(|entry| {
+            let unique = seen.insert(conflict_key::<A>(&entry.accelerator));
+            if !unique {
+                warn!(action = %entry.action, "已跳过重复快捷键，请在设置中修正");
+            }
+            unique
+        });
+        self.apply_hotkeys(registrations)
+    }
 
+    pub fn prepare_hotkeys(
+        settings: &HotkeySettings,
+        app_bindings: &[AppHotkeyBinding],
+    ) -> AppResult<Vec<HotkeyRegistration>> {
+        let registrations = collect_registrations(settings, app_bindings)?;
+        let mut seen = HashSet::new();
+        for entry in &registrations {
+            if !seen.insert(conflict_key::<A>(&entry.accelerator)) {
+                return Err(AppError::hotkey_conflict(format!(
+                    "快捷键 `{}` 存在应用内部冲突", entry.accelerator
+                )));
+            }
+        }
+        Ok(registrations)
+    }
+
+    pub fn apply_hotkeys(&mut self, registrations: Vec<HotkeyRegistration>) -> AppResult<()> {
         self.adapter.unregister_all()?;
         self.registered.clear();
 
@@ -92,7 +120,6 @@ fn collect_registrations(
         )?;
     }
 
-    validate_conflicts(&registrations)?;
     Ok(registrations)
 }
 
@@ -122,19 +149,24 @@ fn push_shortcut_registration(
     Ok(())
 }
 
-fn validate_conflicts(registrations: &[HotkeyRegistration]) -> AppResult<()> {
-    let mut seen = HashSet::new();
-
-    for registration in registrations {
-        if !seen.insert(registration.accelerator.clone()) {
-            return Err(AppError::hotkey_conflict(format!(
-                "快捷键 `{}` 存在应用内部冲突",
-                registration.accelerator
-            )));
-        }
+fn conflict_key<A: HotkeyAdapter>(accelerator: &str) -> String {
+    if let Some(id) = A::native_hotkey_id(accelerator) {
+        return id;
     }
 
-    Ok(())
+    // 修饰键手势和未提供原生标识的平台按名称比较。
+    let lower = accelerator.to_ascii_lowercase();
+    let mut parts: Vec<_> = lower
+        .split('+')
+        .map(|part| match part.trim() {
+            "ctrl" => "control",
+            "alt" => "option",
+            "meta" | "win" | "super" => "command",
+            other => other,
+        })
+        .collect();
+    parts.sort_unstable();
+    parts.join("+")
 }
 
 #[cfg(test)]
@@ -178,7 +210,7 @@ mod tests {
         let settings = HotkeySettings::for_platform(omni_core::TargetPlatform::MacOs);
 
         service
-            .refresh_hotkeys(&settings, &[])
+            .restore_hotkeys(&settings, &[])
             .expect("default hotkeys should register");
 
         assert_eq!(service.registered_hotkeys().len(), 4);
@@ -195,17 +227,18 @@ mod tests {
             open_app_shortcut: None,
         };
 
-        let error = service
-            .refresh_hotkeys(
-                &settings,
-                &[AppHotkeyBinding {
-                    app_id: "demo".to_string(),
-                    accelerator: "Option+Space".to_string(),
-                }],
-            )
+        let bindings = [AppHotkeyBinding {
+            app_id: "demo".to_string(),
+            accelerator: "Alt+Space".to_string(),
+        }];
+        let error = HotkeyService::<FakeHotkeyAdapter>::prepare_hotkeys(&settings, &bindings)
             .expect_err("duplicate hotkey should be rejected");
-
         assert!(error.to_string().contains("应用内部冲突"));
+        service.restore_hotkeys(&settings, &bindings).unwrap();
+        assert_eq!(
+            service.registered_hotkeys(),
+            &[("open_search".into(), "Option+Space".into())]
+        );
     }
 
     #[test]
@@ -221,7 +254,7 @@ mod tests {
         };
 
         service
-            .refresh_hotkeys(&settings, &[])
+            .restore_hotkeys(&settings, &[])
             .expect("modifier gesture should register");
 
         assert_eq!(
@@ -243,7 +276,7 @@ mod tests {
         };
 
         service
-            .refresh_hotkeys(
+            .restore_hotkeys(
                 &settings,
                 &[AppHotkeyBinding {
                     app_id: "demo".to_string(),

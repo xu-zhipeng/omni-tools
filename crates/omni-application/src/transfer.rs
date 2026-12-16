@@ -105,16 +105,16 @@ pub fn preview_import(
 }
 
 pub fn import_shortcuts(
-    repositories: impl QuickLinkRepository + AppShortcutRepository,
+    repositories: &(impl QuickLinkRepository + AppShortcutRepository),
     links: &QuickLinkService,
     apps: &AppShortcutService,
     manifest: ExportManifest,
     strategy: ConflictStrategy,
     platform: TargetPlatform,
 ) -> AppResult<ImportResult> {
-    let ql_counts = links.import_items(&repositories, manifest.quick_links, &strategy)?;
+    let ql_counts = links.import_items(repositories, manifest.quick_links, &strategy)?;
     let (app_counts, mut warnings) =
-        apps.import_items(&repositories, manifest.app_shortcuts, &strategy)?;
+        apps.import_items(repositories, manifest.app_shortcuts, &strategy)?;
 
     let current_platform = platform_str(platform);
     if manifest.platform != current_platform {
