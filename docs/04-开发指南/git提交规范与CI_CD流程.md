@@ -67,33 +67,8 @@ macOS NSEvent 不捕获本应用事件，需要通过 webview 层补丁同步。
 
 ## CI/CD
 
-当前使用 Tauri 2.x 标准构建流程，无独立 CI 配置（如 GitHub Actions）。
+[Desktop Release](../../.github/workflows/release.yml) 在 Windows 和 macOS 上运行 Rust 测试，构建 Windows x64 的 EXE、MSI 和 macOS Apple Silicon、Intel 各自的 DMG。全部构建成功后自动上传四个安装包及 `SHA256SUMS.txt`，无需配置签名证书。
 
-### 构建命令
-
-```bash
-# 开发模式
-cargo tauri dev
-
-# 生产构建
-cargo tauri build
-
-# 仅运行 Rust 测试
-cargo test
-
-# 运行前端 lint
-cd apps/desktop && pnpm lint
-```
-
-### 发布流程
-
-1. 在 `main` 分支上确保所有测试通过
-2. 更新 `docs/05-迭代/版本规划.md` 标记已发布版本
-3. 创建新版本目录 `docs/05-迭代/v0.x.x/` 记录变更
-4. 运行 `cargo tauri build` 生成平台安装包
-5. 打 Git tag：`git tag v0.x.x`
-
-### 未来计划
-
-- 接入 GitHub Actions：PR 自动运行 `cargo test` + `pnpm lint`
-- 版本发布时自动构建各平台安装包并上传 Release
+- **手动打包**：工作流进入默认分支后，在 GitHub 的 Actions → Desktop Release → Run workflow 选择分支。每次更新同一个 `preview` 预发布版，并将专用标签 `preview` 移到本次构建的提交。
+- **正式发布**：推送以 `v` 开头的标签，例如 `git tag v0.1.0` 后执行 `git push origin v0.1.0`。工作流直接发布对应版本，安装包内部版本沿用项目配置。
+- **重复打包**：在原运行页面选择 Re-run all jobs 可重新构建原提交，替换同名附件，保留发布说明。要打包分支的最新提交，请重新选择 Run workflow。重复覆盖需要仓库允许修改已发布的附件。
