@@ -33,6 +33,14 @@ pub trait ClipboardAdapter: Send + Sync {
 }
 
 pub trait HotkeyAdapter: Send + Sync {
+    /// 同一物理快捷键可能有多种写法，优先使用系统注册时的标识。
+    fn native_hotkey_id(_accelerator: &str) -> Option<String>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
     fn register(&self, registration: &HotkeyRegistration) -> AppResult<()>;
     fn unregister(&self, accelerator: &str) -> AppResult<()>;
     fn unregister_all(&self) -> AppResult<()>;

@@ -16,6 +16,17 @@ pub struct Repositories<'a> {
 }
 
 impl Repositories<'_> {
+    /// 操作或校验失败时，rusqlite 会在事务离开作用域时回滚。
+    pub fn transaction<T>(&self, operation: impl FnOnce() -> AppResult<T>) -> AppResult<T> {
+        let transaction = self
+            .connection
+            .unchecked_transaction()
+            .map_err(map_rusqlite_error)?;
+        let result = operation()?;
+        transaction.commit().map_err(map_rusqlite_error)?;
+        Ok(result)
+    }
+
     pub fn referenced_icons(&self) -> AppResult<HashSet<String>> {
         let mut statement = self
             .connection

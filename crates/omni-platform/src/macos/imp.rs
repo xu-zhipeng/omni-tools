@@ -75,50 +75,36 @@ impl ClipboardAdapter for MacOsClipboardAdapter {
     }
 
     fn read_image(&self) -> AppResult<Option<Vec<u8>>> {
-        use objc2::msg_send;
-        use objc2_foundation::NSString;
+        use objc2_app_kit::{
+            NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardTypePNG,
+            NSPasteboardTypeTIFF,
+        };
+        use objc2_foundation::NSDictionary;
 
-        unsafe {
-            let cls = objc2::runtime::AnyClass::get(c"NSPasteboard")
-                .ok_or_else(|| AppError::platform("无法获取 NSPasteboard 类"))?;
-            let general_pboard: *mut objc2::runtime::NSObject = msg_send![cls, generalPasteboard];
-            if general_pboard.is_null() {
+        // 监听线程长驻，及时释放 AppKit 解码产生的临时对象。
+        objc2::rc::autoreleasepool(|_| {
+            let pasteboard = NSPasteboard::generalPasteboard();
+            // 优先直接读取 PNG，避免重新编码改变内容哈希。
+            if let Some(png) = pasteboard.dataForType(unsafe { NSPasteboardTypePNG }) {
+                return Ok(Some(png.to_vec()));
+            }
+            let Some(tiff) = pasteboard.dataForType(unsafe { NSPasteboardTypeTIFF }) else {
                 return Ok(None);
+            };
+
+            // macOS 截图可能使用 16 位浮点 TIFF，由 AppKit 解码并转换为 PNG。
+            let bitmap = NSBitmapImageRep::imageRepWithData(&tiff)
+                .ok_or_else(|| AppError::platform("剪切板 TIFF 图片解码失败"))?;
+            // 空字典表示使用系统默认 PNG 编码选项。
+            let png = unsafe {
+                bitmap.representationUsingType_properties(
+                    NSBitmapImageFileType::PNG,
+                    &NSDictionary::new(),
+                )
             }
-
-            // Try PNG first (NSPasteboardTypePNG = "public.png")
-            let png_type = NSString::from_str("public.png");
-            let data: *mut objc2::runtime::NSObject =
-                msg_send![general_pboard, dataForType: &*png_type];
-
-            if !data.is_null() {
-                let bytes: *const std::ffi::c_void = msg_send![data, bytes];
-                let len: usize = msg_send![data, length];
-                let slice = std::slice::from_raw_parts(bytes as *const u8, len);
-                return Ok(Some(slice.to_vec()));
-            }
-
-            // Fallback: TIFF (NSPasteboardTypeTIFF = "public.tiff")
-            let tiff_type = NSString::from_str("public.tiff");
-            let tiff_data: *mut objc2::runtime::NSObject =
-                msg_send![general_pboard, dataForType: &*tiff_type];
-
-            if tiff_data.is_null() {
-                return Ok(None);
-            }
-
-            let tiff_bytes: *const std::ffi::c_void = msg_send![tiff_data, bytes];
-            let tiff_len: usize = msg_send![tiff_data, length];
-            let tiff_slice = std::slice::from_raw_parts(tiff_bytes as *const u8, tiff_len);
-
-            // 用 image crate 将 TIFF 转为 PNG 字节
-            let img = image::load_from_memory(tiff_slice)
-                .map_err(|e| AppError::platform(format!("剪切板图片解码失败：{e}")))?;
-            let mut png_buf = std::io::Cursor::new(Vec::new());
-            img.write_to(&mut png_buf, image::ImageFormat::Png)
-                .map_err(|e| AppError::platform(format!("剪切板图片编码失败：{e}")))?;
-            Ok(Some(png_buf.into_inner()))
-        }
+            .ok_or_else(|| AppError::platform("剪切板图片编码失败"))?;
+            Ok(Some(png.to_vec()))
+        })
     }
 
     fn write_image(&self, data: &[u8]) -> AppResult<()> {
@@ -196,6 +182,11 @@ pub struct MacOsHotkeyAdapter {
 }
 
 impl HotkeyAdapter for MacOsHotkeyAdapter {
+    fn native_hotkey_id(accelerator: &str) -> Option<String> {
+        let (key, modifiers) = super::hotkey::parse_accelerator_macos(accelerator).ok()?;
+        Some(format!("{modifiers}:{key}"))
+    }
+
     fn register(&self, registration: &HotkeyRegistration) -> AppResult<()> {
         let mut registry = self
             .registry
@@ -933,6 +924,18 @@ mod tests {
     use super::*;
 
     // --- HotkeyAdapter ---
+
+    #[test]
+    fn equivalent_macos_keys_conflict_before_registration() {
+        use omni_application::HotkeyService;
+        use omni_core::{HotkeySettings, TargetPlatform};
+
+        let mut settings = HotkeySettings::for_platform(TargetPlatform::MacOs);
+        settings.open_search = Some("Command+Enter".into());
+        settings.open_clipboard_history = Some("Meta+Return".into());
+        let result = HotkeyService::<MacOsHotkeyAdapter>::prepare_hotkeys(&settings, &[]);
+        assert!(matches!(result, Err(AppError::HotkeyConflict { .. })));
+    }
 
     #[test]
     fn hotkey_adapter_should_register_and_unregister() {

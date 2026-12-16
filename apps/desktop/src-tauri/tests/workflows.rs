@@ -66,13 +66,34 @@ fn manifest() -> ExportManifest {
 }
 
 #[test]
+fn conflicting_hotkeys_roll_back_settings() -> AppResult<()> {
+    use omni_application::{repositories::SettingsRepository, HotkeyService};
+    use omni_platform::noop::NoopHotkeyAdapter;
+
+    let db = open_in_memory_database()?;
+    let repositories = db.repositories()?;
+    let original = AppSettings::for_platform(TargetPlatform::MacOs);
+    repositories.save(&original)?;
+    let mut changed = original.clone();
+    changed.hotkeys.open_search = changed.hotkeys.open_clipboard_history.clone();
+
+    let result = repositories.transaction(|| {
+        repositories.save(&changed)?;
+        HotkeyService::<NoopHotkeyAdapter>::prepare_hotkeys(&changed.hotkeys, &[])
+    });
+    assert!(matches!(result, Err(omni_core::AppError::HotkeyConflict { .. })));
+    assert_eq!(repositories.load()?, Some(original));
+    Ok(())
+}
+
+#[test]
 fn preview_and_import_agree_on_conflicts() -> AppResult<()> {
     let db = open_in_memory_database()?;
     let (links, apps) = shortcuts();
     let platform = TargetPlatform::MacOs;
     let import = |manifest, strategy| {
         transfer::import_shortcuts(
-            db.repositories()?,
+            &db.repositories()?,
             &links,
             &apps,
             manifest,
@@ -115,7 +136,7 @@ fn search_ranks_filters_and_executes_all_sources() -> AppResult<()> {
     let db = open_in_memory_database()?;
     let (links, apps) = shortcuts();
     transfer::import_shortcuts(
-        db.repositories()?,
+        &db.repositories()?,
         &links,
         &apps,
         manifest(),
@@ -194,7 +215,7 @@ fn favicon_save_preserves_usage_and_invalid_edits_do_not_persist() -> AppResult<
     let (_, apps) = shortcuts();
     let links = QuickLinkService::new(Box::new(TestPlatform), |_| Ok(Some("example.ico".into())));
     transfer::import_shortcuts(
-        db.repositories()?,
+        &db.repositories()?,
         &links,
         &apps,
         manifest(),
@@ -253,7 +274,7 @@ fn downloaded_icon_is_discarded_when_link_changes() -> AppResult<()> {
     let (_, apps) = shortcuts();
     let links = QuickLinkService::new(Box::new(TestPlatform), |_| Ok(Some("old.ico".into())));
     transfer::import_shortcuts(
-        db.repositories()?,
+        &db.repositories()?,
         &links,
         &apps,
         manifest(),

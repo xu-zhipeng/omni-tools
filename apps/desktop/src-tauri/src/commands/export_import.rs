@@ -55,19 +55,18 @@ pub fn import_shortcuts(
         _ => ConflictStrategy::Skip,
     };
 
-    let result = transfer::import_shortcuts(
-        state.repositories()?,
-        &state.quick_link_service,
-        &state.app_shortcut_service,
-        manifest,
-        strategy,
-        state.platform,
-    )
-    .map_err(|e| e.to_string())?;
-
-    // 导入用例已释放仓储，此时可重新读取快捷键。
-    state.refresh_app_hotkeys().map_err(|e| e.to_string())?;
-    Ok(result)
+    state
+        .with_hotkey_update(|repositories| {
+            transfer::import_shortcuts(
+                repositories,
+                &state.quick_link_service,
+                &state.app_shortcut_service,
+                manifest,
+                strategy,
+                state.platform,
+            )
+        })
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

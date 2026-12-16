@@ -51,7 +51,7 @@ impl AppState {
 
         drop(repositories);
         let mut hotkey_service = HotkeyService::new(DefaultHotkeyAdapter::default());
-        hotkey_service.refresh_hotkeys(&settings.hotkeys, &app_bindings)?;
+        hotkey_service.restore_hotkeys(&settings.hotkeys, &app_bindings)?;
 
         let cache_dir = omni_storage::clipboard_image_cache_dir()?;
         let clipboard_service = ClipboardService::new(
@@ -99,88 +99,51 @@ impl AppState {
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> AppResult<AppSettings> {
+        let saved = self.with_hotkey_update(|repositories| {
+            self.settings_service.update_settings(repositories, settings)
+        })?;
         let repositories = self.database.repositories()?;
-
-        let saved = self
-            .settings_service
-            .update_settings(&repositories, settings)?;
-
-        let app_bindings = if saved.app_shortcut.enabled {
-            self.app_shortcut_service
-                .collect_hotkey_bindings(&repositories)?
-        } else {
-            Vec::new()
-        };
-
-        self.hotkey_service
-            .lock()
-            .map_err(|_| omni_core::AppError::platform("快捷键服务状态异常"))?
-            .refresh_hotkeys(&saved.hotkeys, &app_bindings)?;
-
-        self.clipboard_service
-            .run_cleanup(&repositories, &saved.clipboard)?;
-
-        // 清理孤儿图标缓存文件
+        self.clipboard_service.run_cleanup(&repositories, &saved.clipboard)?;
         if let Err(error) = self.run_icon_cleanup(&repositories) {
             tracing::warn!(%error, "清理图标缓存失败");
         }
-
-        // 通知快捷键监听线程重新注册
-        if let Some(tx) = self.hotkey_reload_tx.lock().unwrap().as_ref() {
-            let _ = tx.send(());
-        }
-
         Ok(saved)
     }
 
-    pub fn refresh_app_hotkeys(&self) -> AppResult<()> {
-        let repositories = self.database.repositories()?;
-
-        let settings = self
-            .settings_service
-            .load_or_initialize(&repositories, self.platform)?;
-
-        let app_bindings = if settings.app_shortcut.enabled {
-            self.app_shortcut_service
-                .collect_hotkey_bindings(&repositories)?
-        } else {
-            Vec::new()
-        };
-
-        self.hotkey_service
-            .lock()
-            .map_err(|_| omni_core::AppError::platform("快捷键服务状态异常"))?
-            .refresh_hotkeys(&settings.hotkeys, &app_bindings)?;
-
-        // 应用快捷键增删改后，同步通知运行中的 OS 级监听器重载。
-        if let Some(tx) = self.hotkey_reload_tx.lock().unwrap().as_ref() {
-            let _ = tx.send(());
-        }
-
-        Ok(())
+    pub fn reset_settings(&self) -> AppResult<AppSettings> {
+        self.with_hotkey_update(|repositories| {
+            self.settings_service.reset_to_default(repositories, self.platform)
+        })
     }
 
-    pub fn reset_settings(&self) -> AppResult<AppSettings> {
+    /// 校验修改后的整组快捷键。冲突时回滚所有写入，提交后再通知系统监听器。
+    pub fn with_hotkey_update<T>(
+        &self,
+        update: impl FnOnce(&Repositories<'_>) -> AppResult<T>,
+    ) -> AppResult<T> {
         let repositories = self.database.repositories()?;
-        let reset = self
-            .settings_service
-            .reset_to_default(&repositories, self.platform)?;
-
-        let app_bindings = self
-            .app_shortcut_service
-            .collect_hotkey_bindings(&repositories)?;
+        let (result, registrations) = repositories.transaction(|| {
+            let result = update(&repositories)?;
+            let settings = self.settings_service.load_or_initialize(&repositories, self.platform)?;
+            let bindings = if settings.app_shortcut.enabled {
+                self.app_shortcut_service.collect_hotkey_bindings(&repositories)?
+            } else {
+                Vec::new()
+            };
+            let registrations = HotkeyService::<DefaultHotkeyAdapter>::prepare_hotkeys(
+                &settings.hotkeys, &bindings,
+            )?;
+            Ok((result, registrations))
+        })?;
 
         self.hotkey_service
             .lock()
             .map_err(|_| omni_core::AppError::platform("快捷键服务状态异常"))?
-            .refresh_hotkeys(&reset.hotkeys, &app_bindings)?;
-
-        // 通知快捷键监听线程重新注册
+            .apply_hotkeys(registrations)?;
         if let Some(tx) = self.hotkey_reload_tx.lock().unwrap().as_ref() {
             let _ = tx.send(());
         }
-
-        Ok(reset)
+        Ok(result)
     }
 
     /// 扫描 icons/ 缓存目录，删除未被任何数据库记录引用的孤儿图标文件。
