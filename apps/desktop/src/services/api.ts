@@ -1,3 +1,4 @@
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
 import type {
   ClipboardItem,
@@ -32,6 +33,22 @@ export async function listClipboardItems(
     limit: limit ?? null,
     offset: offset ?? null,
   });
+}
+
+// 先让应用失活，macOS 由平台层确认焦点已恢复。失败时重新显示窗口以展示错误。
+export async function pasteAfterHide(paste: () => Promise<unknown>): Promise<void> {
+  try {
+    await hideApp();
+    if (!navigator.platform.startsWith('Mac')) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    await paste();
+  } catch (error) {
+    const current = getCurrentWindow();
+    await current.show();
+    await current.setFocus();
+    throw error;
+  }
 }
 
 export async function copyClipboardItem(

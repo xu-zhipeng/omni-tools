@@ -7,13 +7,13 @@ import { convertFileSrc } from '@tauri-apps/api/core';
 import {
   listClipboardItems,
   copyClipboardItem,
+  pasteAfterHide,
   deleteClipboardItem,
   toggleClipboardFavorite,
   clearClipboardHistory,
   setClipboardPaused,
 } from '../services/api';
 import type { ClipboardItem } from '../types';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export default function ClipboardPage() {
   const [items, setItems] = useState<ClipboardItem[]>([]);
@@ -56,12 +56,11 @@ export default function ClipboardPage() {
 
   const handlePaste = async (id: string) => {
     try {
-      // hide() 即时隐藏窗口（无动画），让焦点立即回到上一个应用，再执行粘贴
-      await getCurrentWindow().hide();
-      await new Promise((r) => setTimeout(r, 100));
-      await copyClipboardItem(id, true);
+      await pasteAfterHide(() => copyClipboardItem(id, true));
       await loadItems();
-    } catch {}
+    } catch (error) {
+      setError(typeof error === 'string' ? error : '粘贴失败，请重试');
+    }
   };
 
   const handleDelete = async (id: string) => {

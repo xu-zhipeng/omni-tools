@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{Duration, Utc};
@@ -227,13 +227,16 @@ impl ClipboardService {
 
     pub fn copy_and_paste(
         &self,
-        connection: &Connection,
+        connection: MutexGuard<'_, Connection>,
         item_id: &str,
     ) -> AppResult<ClipboardItem> {
-        let item = self.copy_item(connection, item_id)?;
+        let item = self.copy_item(&connection, item_id)?;
+        // 等待目标应用恢复焦点期间，允许搜索和剪切板监听继续访问数据库。
+        drop(connection);
 
         if let Err(error) = self.paste_adapter.paste() {
             warn!(%error, "auto paste failed, but item was copied to clipboard");
+            return Err(error);
         }
 
         Ok(item)
@@ -433,6 +436,56 @@ fn resolve_time_range(range: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paste_denied_keeps_copy_and_reports_error() {
+        struct TextClipboard;
+
+        impl ClipboardAdapter for TextClipboard {
+            fn read_text(&self) -> AppResult<Option<String>> {
+                Ok(Some("sample".into()))
+            }
+
+            fn write_text(&self, text: &str) -> AppResult<()> {
+                assert_eq!(text, "sample");
+                Ok(())
+            }
+
+            fn current_change_token(&self) -> AppResult<Option<String>> {
+                Ok(None)
+            }
+        }
+
+        struct DeniedPaste(std::sync::Arc<Mutex<Connection>>);
+
+        impl PasteAdapter for DeniedPaste {
+            fn paste(&self) -> AppResult<()> {
+                assert!(self.0.try_lock().is_ok(), "粘贴时不应占用数据库锁");
+                Err(AppError::permission_denied("缺少辅助功能权限"))
+            }
+        }
+
+        let connection = std::sync::Arc::new(Mutex::new(
+            omni_storage::open_in_memory_database().unwrap(),
+        ));
+        let service = ClipboardService::new(
+            Box::new(TextClipboard),
+            Box::new(DeniedPaste(connection.clone())),
+            PathBuf::new(),
+        );
+        let db = connection.lock().unwrap();
+        let item = service
+            .record_if_new(&db, &ClipboardSettings::default())
+            .unwrap()
+            .unwrap();
+
+        assert!(matches!(
+            service.copy_and_paste(db, &item.id),
+            Err(AppError::PermissionDenied { .. })
+        ));
+        assert!(service.is_last_written(&item.content_hash));
+        assert!(service.copy_item(&connection.lock().unwrap(), &item.id).is_ok());
+    }
 
     #[test]
     fn should_detect_url_content_type() {
