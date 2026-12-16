@@ -80,8 +80,8 @@ impl AppState {
         })
     }
 
-    pub fn repositories(&self) -> Result<Repositories<'_>, String> {
-        self.database.repositories().map_err(|error| error.to_string())
+    pub fn repositories(&self) -> AppResult<Repositories<'_>> {
+        self.database.repositories()
     }
 
     pub fn search_service(&self) -> SearchService<'_> {
@@ -138,7 +138,7 @@ impl AppState {
 
         self.hotkey_service
             .lock()
-            .map_err(|_| omni_core::AppError::platform("快捷键服务状态异常"))?
+            .map_err(|_| omni_core::AppError::HotkeyServiceUnavailable)?
             .apply_hotkeys(registrations)?;
         if let Some(tx) = self.hotkey_reload_tx.lock().unwrap().as_ref() {
             let _ = tx.send(());

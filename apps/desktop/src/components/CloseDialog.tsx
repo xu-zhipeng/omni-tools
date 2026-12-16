@@ -1,11 +1,13 @@
 import { useEffect, useState, useCallback } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getSettings, updateSettings, exitApp, hideApp } from '../services/api';
+import { useTranslation } from '../hooks/useTranslation';
 import type { CloseBehavior } from '../types';
 
 export default function CloseDialog() {
   const [visible, setVisible] = useState(false);
   const [remember, setRemember] = useState(false);
+  const t = useTranslation();
 
   useEffect(() => {
     const unlisten = listen('show-close-dialog', () => {
@@ -42,16 +44,16 @@ export default function CloseDialog() {
         <div className="bg-background border border-border rounded-xl shadow-2xl w-full max-w-sm mx-4 overflow-hidden">
           {/* Header */}
           <div className="px-5 pt-5 pb-2">
-            <h2 className="text-base font-semibold text-foreground">关闭 Omni Tools</h2>
+            <h2 className="text-base font-semibold text-foreground">{t('close_dialog.title')}</h2>
           </div>
 
           {/* Body */}
           <div className="px-5 py-3 space-y-3">
             <p className="text-sm text-muted leading-relaxed">
-              关闭窗口后，应用将隐藏到系统托盘继续在后台运行，不会完全退出。
+              {t('close_dialog.description')}
             </p>
             <p className="text-sm text-muted leading-relaxed">
-              你可以随时通过托盘图标重新打开窗口。
+              {t('close_dialog.tip')}
             </p>
 
             {/* Checkbox */}
@@ -72,7 +74,7 @@ export default function CloseDialog() {
                 </div>
               </div>
               <span className="text-sm text-muted group-hover:text-foreground transition-colors select-none">
-              不再提示，记住我的选择
+              {t('close_dialog.remember')}
             </span>
             </label>
           </div>
@@ -83,13 +85,13 @@ export default function CloseDialog() {
                 onClick={() => handleAction('hide_to_tray')}
                 className="px-4 py-2 text-sm rounded-lg border border-border text-muted hover:text-foreground hover:bg-card-hover transition-colors"
             >
-              隐藏到托盘
+              {t('close_dialog.hide_to_tray')}
             </button>
             <button
                 onClick={() => handleAction('exit')}
                 className="px-4 py-2 text-sm rounded-lg bg-danger text-white hover:bg-danger/90 transition-colors"
             >
-              退出应用
+              {t('close_dialog.exit')}
             </button>
           </div>
         </div>

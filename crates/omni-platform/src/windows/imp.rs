@@ -608,10 +608,7 @@ impl AppLauncher for WindowsAppLauncher {
             return launch_process(&expanded);
         }
 
-        Err(AppError::validation(
-            "app_target",
-            "应用路径和平台标识不能同时为空",
-        ))
+        Err(AppError::AppTargetRequired)
     }
 }
 
@@ -757,10 +754,7 @@ impl HotkeyAdapter for WindowsHotkeyAdapter {
         })?;
 
         if reg.contains(&registration.accelerator) {
-            return Err(AppError::hotkey_conflict(format!(
-                "快捷键 `{}` 已在当前应用内注册",
-                registration.accelerator
-            )));
+            return Err(AppError::hotkey_conflict(&registration.accelerator));
         }
 
         reg.insert(registration.accelerator.clone());

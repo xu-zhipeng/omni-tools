@@ -16,14 +16,14 @@ pub fn fetch_favicon(page_url: &str, cache_dir: &Path) -> AppResult<Option<Strin
         .get(page_url)
         .set("User-Agent", "Omni Tools/0.1 (favicon fetcher)")
         .call()
-        .map_err(|error| AppError::platform(format!("获取网页失败：{error}")))?;
+        .map_err(|error| AppError::FetchPage(error.to_string()))?;
 
     let mut html = String::new();
     response
         .into_reader()
         .take(256 * 1024) // Limit HTML read to 256KB
         .read_to_string(&mut html)
-        .map_err(|error| AppError::platform(format!("读取网页内容失败：{error}")))?;
+        .map_err(|error| AppError::ReadPage(error.to_string()))?;
 
     // Try to find icon URL from HTML
     if let Some(icon_url) = extract_icon_url(&html, &origin) {
@@ -136,14 +136,14 @@ fn download_and_cache_icon(icon_url: &str, cache_dir: &Path) -> AppResult<Option
         .into_reader()
         .take(512 * 1024) // Max 512KB for icon
         .read_to_end(&mut data)
-        .map_err(|error| AppError::platform(format!("下载图标失败：{error}")))?;
+        .map_err(|error| AppError::DownloadIcon(error.to_string()))?;
 
     if data.is_empty() {
         return Ok(None);
     }
 
     std::fs::write(&file_path, &data)
-        .map_err(|error| AppError::platform(format!("保存图标文件失败：{error}")))?;
+        .map_err(|error| AppError::SaveIcon(error.to_string()))?;
 
     Ok(Some(file_path.to_string_lossy().into_owned()))
 }

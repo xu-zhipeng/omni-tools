@@ -2,7 +2,7 @@ use crate::repositories::{AppShortcutRepository, QuickLinkRepository};
 use crate::{AppShortcutService, QuickLinkService};
 use omni_core::{
     AppResult, ConflictStrategy, ExportManifest, ImportPreview, ImportPreviewItem, ImportResult,
-    TargetPlatform,
+    ImportWarning, TargetPlatform,
 };
 
 fn platform_str(platform: TargetPlatform) -> &'static str {
@@ -77,20 +77,20 @@ pub fn preview_import(
         .collect();
 
     if manifest.platform != platform {
-        warnings.push(format!(
-            "导入文件来自 {} 平台，当前为 {}，应用路径可能需要调整",
-            manifest.platform, platform
-        ));
+        warnings.push(ImportWarning::PlatformMismatch {
+            source_platform: manifest.platform,
+            current_platform: platform,
+        });
     }
 
     // 检查 app_shortcuts 路径有效性
     for item in &manifest.app_shortcuts {
         if let Some(ref path) = item.app_path {
             if !std::path::Path::new(path).exists() {
-                warnings.push(format!(
-                    "{}: 应用路径 \"{}\" 在当前系统中不存在，导入后可能无法直接启动",
-                    item.name, path
-                ));
+                warnings.push(ImportWarning::AppPathMissing {
+                    name: item.name.clone(),
+                    path: path.clone(),
+                });
             }
         }
     }
@@ -118,10 +118,10 @@ pub fn import_shortcuts(
 
     let current_platform = platform_str(platform);
     if manifest.platform != current_platform {
-        warnings.push(format!(
-            "导入文件来自 {} 平台，当前为 {}，应用路径可能需要在导入后手动调整",
-            manifest.platform, current_platform
-        ));
+        warnings.push(ImportWarning::PlatformMismatch {
+            source_platform: manifest.platform,
+            current_platform,
+        });
     }
 
     Ok(ImportResult {

@@ -119,7 +119,7 @@ impl QuickLinkService {
         settings: &QuickLinkSettings,
     ) -> AppResult<QuickLink> {
         if !settings.auto_fetch_icon {
-            return Err(AppError::validation("icon", "自动获取图标已关闭"));
+            return Err(AppError::IconFetchDisabled);
         }
 
         let mut item = self.get(&repositories()?, id)?;

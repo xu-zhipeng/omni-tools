@@ -1,3 +1,6 @@
+mod error;
+pub use error::{CommandError, CommandResult};
+
 pub mod app_shortcut;
 pub mod clipboard;
 pub mod export_import;

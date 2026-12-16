@@ -9,6 +9,7 @@ import QuickLinkPage from '../pages/QuickLinkPage';
 import AppShortcutPage from '../pages/AppShortcutPage';
 import SettingsPage from '../pages/SettingsPage';
 import { getSettings, exitApp, hideApp } from '../services/api';
+import { setAppLanguage } from '../services/i18n';
 
 function applyTheme(theme: string) {
     if (theme === 'system') {
@@ -24,10 +25,13 @@ export function App() {
     const [searchKey, setSearchKey] = useState(0);
     const [clipboardKey, setClipboardKey] = useState(0);
 
-    // 初始化主题
+    // 初始化主题和语言
     useEffect(() => {
         getSettings()
-            .then((s) => applyTheme(s.theme))
+            .then((s) => {
+                applyTheme(s.theme);
+                setAppLanguage(s.language);
+            })
             .catch(() => {});
     }, []);
 

@@ -199,10 +199,10 @@ impl ClipboardService {
             // 图片项：从缓存文件读取并写入系统剪切板
             if let Some(ref img_path) = item.image_path {
                 let image_data = std::fs::read(img_path)
-                    .map_err(|e| AppError::platform(format!("读取缓存图片失败：{e}")))?;
+                    .map_err(|e| AppError::ImageCacheRead(e.to_string()))?;
                 self.adapter.write_image(&image_data)?;
             } else {
-                return Err(AppError::platform("图片项缺少缓存文件路径"));
+                return Err(AppError::MissingImagePath);
             }
         } else {
             self.adapter.write_text(&item.content)?;
@@ -346,7 +346,7 @@ fn save_clipboard_image(data: &[u8], cache_dir: &std::path::Path, hash: &str) ->
     }
 
     std::fs::write(&output_path, data)
-        .map_err(|e| AppError::platform(format!("保存剪切板图片缓存失败：{e}")))?;
+        .map_err(|e| AppError::ImageCacheWrite(e.to_string()))?;
 
     Ok(output_path.to_string_lossy().into_owned())
 }

@@ -9,7 +9,7 @@ use crate::repositories::AppShortcutRepository;
 use omni_core::{
     validation::{validate_app_target, validate_shortcut_format},
     AppError, AppResult, AppShortcut, AppShortcutExportItem, ConflictStrategy,
-    CreateAppShortcutInput, ImportCounts, UpdateAppShortcutInput,
+    CreateAppShortcutInput, ImportCounts, ImportWarning, UpdateAppShortcutInput,
 };
 
 pub struct AppShortcutService {
@@ -134,10 +134,7 @@ impl AppShortcutService {
             .is_some();
 
         if !has_path && !has_id {
-            return Err(AppError::validation(
-                "app_target",
-                "应用路径和平台标识不能同时为空",
-            ));
+            return Err(AppError::AppTargetRequired);
         }
 
         let mut metadata = match self.metadata_reader.read_metadata(app_path, app_identifier) {
@@ -190,17 +187,20 @@ impl AppShortcutService {
         repository: &impl AppShortcutRepository,
         items: Vec<AppShortcutExportItem>,
         strategy: &ConflictStrategy,
-    ) -> AppResult<(ImportCounts, Vec<String>)> {
+    ) -> AppResult<(ImportCounts, Vec<ImportWarning>)> {
         let existing = repository.list_all()?;
         let mut counts = ImportCounts::default();
-        let mut warnings: Vec<String> = Vec::new();
+        let mut warnings = Vec::new();
 
         for item in items {
             // 验证热键格式
             if let Some(ref hotkey) = item.hotkey {
-                if let Err(e) = validate_shortcut_format(hotkey) {
+                if validate_shortcut_format(hotkey).is_err() {
                     counts.errors += 1;
-                    warnings.push(format!("{}: 热键格式无效 ({e})", item.name));
+                    warnings.push(ImportWarning::InvalidHotkey {
+                        name: item.name,
+                        hotkey: hotkey.clone(),
+                    });
                     continue;
                 }
             }
@@ -210,7 +210,7 @@ impl AppShortcutService {
                 .is_err()
             {
                 counts.errors += 1;
-                warnings.push(format!("{}: 应用路径和标识不能同时为空", item.name));
+                warnings.push(ImportWarning::AppTargetRequired { name: item.name });
                 continue;
             }
 
@@ -257,7 +257,10 @@ impl AppShortcutService {
                         Err(e) => {
                             warn!(%e, name = %item.name, "import app shortcut failed");
                             counts.errors += 1;
-                            warnings.push(format!("{}: 导入失败 ({e})", item.name));
+                            warnings.push(ImportWarning::AppImportFailed {
+                                name: item.name,
+                                error: e.to_string(),
+                            });
                         }
                     }
                 }

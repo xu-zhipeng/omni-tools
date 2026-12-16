@@ -1,3 +1,4 @@
+use super::CommandResult;
 use tauri::State;
 
 use crate::state::AppState;
@@ -11,7 +12,7 @@ pub fn list_quick_links(
     enabled_only: Option<bool>,
     limit: Option<usize>,
     offset: Option<usize>,
-) -> Result<Vec<QuickLink>, String> {
+) -> CommandResult<Vec<QuickLink>> {
     let repositories = state.repositories()?;
     state
         .quick_link_service
@@ -23,19 +24,19 @@ pub fn list_quick_links(
             limit.unwrap_or(50),
             offset.unwrap_or(0),
         )
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }
 
 #[tauri::command]
 pub fn create_quick_link(
     state: State<'_, AppState>,
     input: CreateQuickLinkInput,
-) -> Result<QuickLink, String> {
+) -> CommandResult<QuickLink> {
     let repositories = state.repositories()?;
     state
         .quick_link_service
         .create(&repositories, input)
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -43,47 +44,47 @@ pub fn update_quick_link(
     state: State<'_, AppState>,
     id: String,
     input: UpdateQuickLinkInput,
-) -> Result<QuickLink, String> {
+) -> CommandResult<QuickLink> {
     let repositories = state.repositories()?;
     state
         .quick_link_service
         .update(&repositories, &id, input)
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }
 
 #[tauri::command]
 pub fn delete_quick_link(
     state: State<'_, AppState>,
     id: String,
-) -> Result<(), String> {
+) -> CommandResult<()> {
     let repositories = state.repositories()?;
     state
         .quick_link_service
         .delete(&repositories, &id)
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }
 
 #[tauri::command(async)]
 pub fn open_quick_link(
     state: State<'_, AppState>,
     id: String,
-) -> Result<QuickLink, String> {
-    let settings = state.load_settings().map_err(|e| e.to_string())?;
+) -> CommandResult<QuickLink> {
+    let settings = state.load_settings()?;
     state
         .quick_link_service
         .open(|| state.database.repositories(), &id, &settings.quick_link)
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }
 
 #[tauri::command(async)]
 pub fn fetch_quick_link_icon(
     state: State<'_, AppState>,
     id: String,
-) -> Result<QuickLink, String> {
-    let settings = state.load_settings().map_err(|e| e.to_string())?;
+) -> CommandResult<QuickLink> {
+    let settings = state.load_settings()?;
 
     state
         .quick_link_service
         .fetch_icon(|| state.database.repositories(), &id, &settings.quick_link)
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }

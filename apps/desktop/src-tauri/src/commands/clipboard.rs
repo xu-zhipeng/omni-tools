@@ -1,3 +1,4 @@
+use super::CommandResult;
 use tauri::State;
 
 use crate::state::AppState;
@@ -13,7 +14,7 @@ pub fn list_clipboard_items(
     time_range: Option<String>,
     limit: Option<usize>,
     offset: Option<usize>,
-) -> Result<Vec<ClipboardItem>, String> {
+) -> CommandResult<Vec<ClipboardItem>> {
     let repositories = state.repositories()?;
     let filter = ClipboardFilter {
         query: query.as_deref(),
@@ -30,7 +31,7 @@ pub fn list_clipboard_items(
             limit.unwrap_or(50),
             offset.unwrap_or(0),
         )
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }
 
 #[tauri::command(async)]
@@ -38,7 +39,7 @@ pub fn copy_clipboard_item(
     state: State<'_, AppState>,
     id: String,
     auto_paste: Option<bool>,
-) -> Result<ClipboardItem, String> {
+) -> CommandResult<ClipboardItem> {
     let repositories = state.repositories()?;
 
     if auto_paste.unwrap_or(false) {
@@ -46,42 +47,42 @@ pub fn copy_clipboard_item(
     } else {
         state.clipboard_service.copy_item(&repositories, &id)
     }
-    .map_err(|e| e.to_string())
+    .map_err(Into::into)
 }
 
 #[tauri::command]
-pub fn delete_clipboard_item(state: State<'_, AppState>, id: String) -> Result<(), String> {
+pub fn delete_clipboard_item(state: State<'_, AppState>, id: String) -> CommandResult<()> {
     let repositories = state.repositories()?;
     state
         .clipboard_service
         .delete_item(&repositories, &id)
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }
 
 #[tauri::command]
-pub fn toggle_clipboard_favorite(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+pub fn toggle_clipboard_favorite(state: State<'_, AppState>, id: String) -> CommandResult<bool> {
     let repositories = state.repositories()?;
     state
         .clipboard_service
         .toggle_favorite(&repositories, &id)
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }
 
 #[tauri::command]
 pub fn clear_clipboard_history(
     state: State<'_, AppState>,
     mode: Option<String>,
-) -> Result<(), String> {
+) -> CommandResult<()> {
     let repositories = state.repositories()?;
     match mode.as_deref() {
         Some("all") => state.clipboard_service.clear_all(&repositories),
         _ => state.clipboard_service.clear_non_favorite(&repositories),
     }
-    .map_err(|e| e.to_string())
+    .map_err(Into::into)
 }
 
 #[tauri::command]
-pub fn set_clipboard_paused(state: State<'_, AppState>, paused: bool) -> Result<bool, String> {
+pub fn set_clipboard_paused(state: State<'_, AppState>, paused: bool) -> CommandResult<bool> {
     state.clipboard_service.set_paused(paused);
     Ok(state.clipboard_service.is_paused())
 }

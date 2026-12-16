@@ -9,7 +9,7 @@ pub use app_shortcut::{AppShortcut, CreateAppShortcutInput, UpdateAppShortcutInp
 pub use clipboard::{ClipboardContentType, ClipboardItem};
 pub use export::{
     AppShortcutExportItem, ConflictStrategy, ExportManifest, ImportCounts, ImportPreview,
-    ImportPreviewItem, ImportResult, QuickLinkExportItem,
+    ImportPreviewItem, ImportResult, ImportWarning, QuickLinkExportItem,
 };
 pub use quick_link::{CreateQuickLinkInput, QuickLink, UpdateQuickLinkInput};
 pub use search::{SearchAction, SearchQuery, SearchResult, SearchResultType, SearchScope};

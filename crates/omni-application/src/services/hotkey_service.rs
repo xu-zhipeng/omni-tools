@@ -52,9 +52,7 @@ impl<A: HotkeyAdapter> HotkeyService<A> {
         let mut seen = HashSet::new();
         for entry in &registrations {
             if !seen.insert(conflict_key::<A>(&entry.accelerator)) {
-                return Err(AppError::hotkey_conflict(format!(
-                    "快捷键 `{}` 存在应用内部冲突", entry.accelerator
-                )));
+                return Err(AppError::hotkey_conflict(&entry.accelerator));
             }
         }
         Ok(registrations)

@@ -5,23 +5,30 @@ import { save, open } from '@tauri-apps/plugin-dialog';
 import { enable, disable } from '@tauri-apps/plugin-autostart';
 import KeybindingRecorder from '../components/KeybindingRecorder';
 import ImportPreviewDialog from '../components/ImportPreviewDialog';
-import type { AppSettings, ThemeMode, AppLanguage, SearchScope, EmptySearchMode, ImportPreview } from '../types';
+import { useTranslation } from '../hooks/useTranslation';
+import type { AppSettings, ThemeMode, AppLanguage, SearchScope, EmptySearchMode, ImportPreview, ImportResult } from '../types';
+import { translateError, setAppLanguage, translateImportWarning } from '../services/i18n';
 
 export default function SettingsPage() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [showImportPreview, setShowImportPreview] = useState(false);
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
   const [importJson, setImportJson] = useState('');
-  const [importResult, setImportResult] = useState<string | null>(null);
+  const [importResult, setImportResult] = useState<ImportResult | null>(null);
+  const t = useTranslation();
+
+  const applySettings = (saved: AppSettings) => {
+    setSettings(saved);
+    setAppLanguage(saved.language);
+  };
 
   useEffect(() => {
-    setLoading(true);
     getSettings()
-      .then(setSettings)
-      .catch(e => setError(typeof e === 'string' ? e : e?.message || '加载设置失败'))
+      .then(applySettings)
+      .catch(e => setError(translateError(e, 'settings.load_failed')))
       .finally(() => setLoading(false));
   }, []);
 
@@ -52,12 +59,12 @@ export default function SettingsPage() {
     setSettings(next);
     setSaving(true);
     try {
-      const saved = await updateSettings(next);
-      setSettings(saved);
-    } catch (e: any) {
-      setError(typeof e === 'string' ? e : e?.message || '保存设置失败');
-      // Reload on failure
-      getSettings().then(setSettings).catch(() => {});
+      applySettings(await updateSettings(next));
+      setError(null);
+    } catch (error) {
+      setError(translateError(error, 'settings.save_failed'));
+      // 事务可能回滚，以持久化的设置为准。
+      await getSettings().then(applySettings).catch(() => {});
     } finally {
       setSaving(false);
     }
@@ -71,15 +78,13 @@ export default function SettingsPage() {
   };
 
   const handleReset = async () => {
-    if (!window.confirm('确定重置所有设置为默认值？')) return;
+    if (!window.confirm(t('settings.confirm_reset'))) return;
     setError(null);
     try {
-      const defaults = await resetSettings();
-      setSettings(defaults);
-    } catch (e: any) {
-      setError(typeof e === 'string' ? e : e?.message || '重置失败');
-      // 数据库已在后端更新，重新加载确保 UI 与服务端同步
-      getSettings().then(setSettings).catch(() => {});
+      applySettings(await resetSettings());
+    } catch (error) {
+      setError(translateError(error, 'api.settings.reset_failed'));
+      await getSettings().then(applySettings).catch(() => {});
     }
   };
 
@@ -96,8 +101,8 @@ export default function SettingsPage() {
       if (filePath) {
         await writeTextFile(filePath, json);
       }
-    } catch (e: any) {
-      setError(typeof e === 'string' ? e : e?.message || '导出失败');
+    } catch (error) {
+      setError(translateError(error, 'settings.export_failed'));
     }
   };
 
@@ -116,9 +121,23 @@ export default function SettingsPage() {
       setImportPreview(preview);
       setImportJson(content);
       setShowImportPreview(true);
-    } catch (e: any) {
-      setError(typeof e === 'string' ? e : e?.message || '导入失败');
+    } catch (error) {
+      setError(translateError(error, 'settings.import_failed'));
     }
+  };
+
+  const formatImportResult = (result: ImportResult) => {
+    const ql = result.quick_links;
+    const app = result.app_shortcuts;
+    const parts: string[] = [];
+    const total = ql.imported + ql.overwritten + app.imported + app.overwritten;
+    if (total > 0) parts.push(t('settings.import.success_count', { count: String(total) }));
+    const skipped = ql.skipped + app.skipped;
+    if (skipped > 0) parts.push(t('settings.import.skipped_count', { count: String(skipped) }));
+    const errs = ql.errors + app.errors;
+    if (errs > 0) parts.push(t('settings.import.error_count', { count: String(errs) }));
+    if (result.warnings.length > 0) parts.push(t('settings.import.warning_count', { count: String(result.warnings.length) }));
+    return parts.join(t('common.list_separator'));
   };
 
   const handleImportConfirm = async (strategy: string) => {
@@ -128,27 +147,17 @@ export default function SettingsPage() {
       setImportPreview(null);
       setImportJson('');
 
-      const ql = result.quick_links;
-      const app = result.app_shortcuts;
-      const parts: string[] = [];
-      const total = ql.imported + ql.overwritten + app.imported + app.overwritten;
-      if (total > 0) parts.push(`成功导入 ${total} 项`);
-      const skipped = ql.skipped + app.skipped;
-      if (skipped > 0) parts.push(`跳过 ${skipped} 项`);
-      const errs = ql.errors + app.errors;
-      if (errs > 0) parts.push(`${errs} 项失败`);
-      if (result.warnings.length > 0) parts.push(`${result.warnings.length} 个警告`);
-      setImportResult(parts.join('，'));
-    } catch (e: any) {
-      setError(typeof e === 'string' ? e : e?.message || '导入失败');
+      setImportResult(result);
+    } catch (error) {
+      setError(translateError(error, 'settings.import_failed'));
       setShowImportPreview(false);
     }
   };
 
   const themeOptions: { value: ThemeMode; label: string; icon: typeof Monitor }[] = [
-    { value: 'system', label: '跟随系统', icon: Monitor },
-    { value: 'light', label: '浅色', icon: Sun },
-    { value: 'dark', label: '深色', icon: Moon },
+    { value: 'system', label: t('settings.theme.system'), icon: Monitor },
+    { value: 'light', label: t('settings.theme.light'), icon: Sun },
+    { value: 'dark', label: t('settings.theme.dark'), icon: Moon },
   ];
 
   const langOptions: { value: AppLanguage; label: string }[] = [
@@ -157,49 +166,48 @@ export default function SettingsPage() {
   ];
 
   const scopeOptions: { value: SearchScope | 'all'; label: string }[] = [
-    { value: 'all', label: '全部' },
-    { value: 'clipboard', label: '剪切板' },
-    { value: 'quick_link', label: '网页快开' },
-    { value: 'app_shortcut', label: '应用启动' },
+    { value: 'all', label: t('settings.search.scope.all') },
+    { value: 'clipboard', label: t('settings.search.scope.clipboard') },
+    { value: 'quick_link', label: t('settings.search.scope.quick_link') },
+    { value: 'app_shortcut', label: t('settings.search.scope.app_shortcut') },
   ];
 
   const emptySearchOptions: { value: EmptySearchMode; label: string }[] = [
-    { value: 'recent', label: '最近使用' },
-    { value: 'frequent', label: '频繁使用' },
-    { value: 'config_order', label: '配置顺序' },
+    { value: 'recent', label: t('settings.search.empty.recent') },
+    { value: 'frequent', label: t('settings.search.empty.frequent') },
+    { value: 'config_order', label: t('settings.search.empty.config_order') },
   ];
 
   if (loading) {
-    return <div className="flex-1 flex items-center justify-center text-sm text-muted">加载设置中...</div>;
+    return <div className="flex-1 flex items-center justify-center text-sm text-muted">{t('settings.loading')}</div>;
   }
 
   if (!settings) {
-    return <div className="flex-1 flex items-center justify-center text-sm text-danger">{error || '无法加载设置'}</div>;
+    return <div className="flex-1 flex items-center justify-center text-sm text-danger">{error || t('settings.load_failed')}</div>;
   }
 
   return (
     <div className="flex-1 overflow-y-auto">
       {error && (
-        <div className="px-6 py-2 text-sm text-danger bg-danger/5 border-b border-border">{error}</div>
+        <div role="alert" className="px-6 py-2 text-sm text-danger bg-danger/5 border-b border-border">{error}</div>
       )}
-
       <div className="max-w-2xl mx-auto px-6 py-6 space-y-8">
         {/* Header */}
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-medium">设置</h2>
+          <h2 className="text-base font-medium">{t('settings.title')}</h2>
           <button
             onClick={handleReset}
             className="flex items-center gap-2 px-3 py-1.5 text-sm rounded-lg border border-border text-muted hover:text-foreground hover:bg-card-hover transition-colors"
           >
             <RotateCcw className="w-4 h-4" />
-            重置
+            {t('settings.reset')}
           </button>
         </div>
 
         {/* General */}
-        <Section title="通用">
+        <Section title={t('settings.section.general')}>
           <div className="flex items-center justify-between">
-            <span className="text-sm">主题</span>
+            <span className="text-sm">{t('settings.theme')}</span>
             <div className="flex gap-1">
               {themeOptions.map(({ value, label, icon: Icon }) => (
                 <button
@@ -218,7 +226,7 @@ export default function SettingsPage() {
             </div>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-sm">语言</span>
+            <span className="text-sm">{t('settings.language')}</span>
             <div className="flex gap-1">
               {langOptions.map(({ value, label }) => (
                 <button
@@ -236,7 +244,7 @@ export default function SettingsPage() {
             </div>
           </div>
           <label className="flex items-center justify-between">
-            <span className="text-sm">开机自启</span>
+            <span className="text-sm">{t('settings.launch_at_login')}</span>
             <input
               type="checkbox"
               checked={settings.launch_at_login}
@@ -245,12 +253,12 @@ export default function SettingsPage() {
             />
           </label>
           <div className="flex items-center justify-between">
-            <span className="text-sm">关闭窗口时</span>
+            <span className="text-sm">{t('settings.close_behavior')}</span>
             <div className="flex gap-1">
               {([
-                { value: 'ask' as const, label: '每次询问' },
-                { value: 'exit' as const, label: '退出应用' },
-                { value: 'hide_to_tray' as const, label: '隐藏到托盘' },
+                { value: 'ask' as const, label: t('settings.close.ask') },
+                { value: 'exit' as const, label: t('settings.close.exit') },
+                { value: 'hide_to_tray' as const, label: t('settings.close.hide_to_tray') },
               ]).map(({ value, label }) => (
                 <button
                   key={value}
@@ -269,26 +277,26 @@ export default function SettingsPage() {
         </Section>
 
         {/* Hotkeys */}
-        <Section title="快捷键">
-          <Field label="打开统一搜索">
+        <Section title={t('settings.section.hotkeys')}>
+          <Field label={t('settings.hotkey.open_search')}>
             <KeybindingRecorder
               value={settings.hotkeys.open_search}
               onChange={v => updateNested('hotkeys', { open_search: v })}
             />
           </Field>
-          <Field label="打开剪切板历史">
+          <Field label={t('settings.hotkey.open_clipboard')}>
             <KeybindingRecorder
               value={settings.hotkeys.open_clipboard_history}
               onChange={v => updateNested('hotkeys', { open_clipboard_history: v })}
             />
           </Field>
-          <Field label="打开网页快开">
+          <Field label={t('settings.hotkey.open_quick_link')}>
             <KeybindingRecorder
               value={settings.hotkeys.open_quick_link}
               onChange={v => updateNested('hotkeys', { open_quick_link: v })}
             />
           </Field>
-          <Field label="打开应用启动">
+          <Field label={t('settings.hotkey.open_app_shortcut')}>
             <KeybindingRecorder
               value={settings.hotkeys.open_app_shortcut}
               onChange={v => updateNested('hotkeys', { open_app_shortcut: v })}
@@ -297,9 +305,9 @@ export default function SettingsPage() {
         </Section>
 
         {/* Clipboard */}
-        <Section title="剪切板">
+        <Section title={t('settings.section.clipboard')}>
           <label className="flex items-center justify-between">
-            <span className="text-sm">启用剪切板监控</span>
+            <span className="text-sm">{t('settings.clipboard.enabled')}</span>
             <input
               type="checkbox"
               checked={settings.clipboard.enabled}
@@ -308,7 +316,7 @@ export default function SettingsPage() {
             />
           </label>
           <div className="flex items-center justify-between">
-            <span className="text-sm">最大记录数</span>
+            <span className="text-sm">{t('settings.clipboard.max_records')}</span>
             <input
               type="number"
               min={10}
@@ -319,7 +327,7 @@ export default function SettingsPage() {
             />
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-sm">保留天数</span>
+            <span className="text-sm">{t('settings.clipboard.retention_days')}</span>
             <input
               type="number"
               min={1}
@@ -330,7 +338,7 @@ export default function SettingsPage() {
             />
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-sm">最大文本长度</span>
+            <span className="text-sm">{t('settings.clipboard.max_text_length')}</span>
             <input
               type="number"
               min={100}
@@ -343,9 +351,9 @@ export default function SettingsPage() {
         </Section>
 
         {/* Quick Link */}
-        <Section title="网页快开">
+        <Section title={t('settings.section.quick_link')}>
           <label className="flex items-center justify-between">
-            <span className="text-sm">自动获取图标</span>
+            <span className="text-sm">{t('settings.quick_link.auto_fetch_icon')}</span>
             <input
               type="checkbox"
               checked={settings.quick_link.auto_fetch_icon}
@@ -356,9 +364,9 @@ export default function SettingsPage() {
         </Section>
 
         {/* App Shortcut */}
-        <Section title="应用启动">
+        <Section title={t('settings.section.app_shortcut')}>
           <label className="flex items-center justify-between">
-            <span className="text-sm">启用应用启动</span>
+            <span className="text-sm">{t('settings.app_shortcut.enabled')}</span>
             <input
               type="checkbox"
               checked={settings.app_shortcut.enabled}
@@ -367,7 +375,7 @@ export default function SettingsPage() {
             />
           </label>
           <label className="flex items-center justify-between">
-            <span className="text-sm">自动读取图标</span>
+            <span className="text-sm">{t('settings.app_shortcut.auto_read_icon')}</span>
             <input
               type="checkbox"
               checked={settings.app_shortcut.auto_read_icon}
@@ -378,9 +386,9 @@ export default function SettingsPage() {
         </Section>
 
         {/* Search */}
-        <Section title="搜索">
+        <Section title={t('settings.section.search')}>
           <div className="flex items-center justify-between">
-            <span className="text-sm">默认搜索范围</span>
+            <span className="text-sm">{t('settings.search.default_scope')}</span>
             <div className="flex gap-1">
               {scopeOptions.map(({ value, label }) => (
                 <button
@@ -398,7 +406,7 @@ export default function SettingsPage() {
             </div>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-sm">空搜索时展示</span>
+            <span className="text-sm">{t('settings.search.empty_mode')}</span>
             <div className="flex gap-1">
               {emptySearchOptions.map(({ value, label }) => (
                 <button
@@ -418,10 +426,17 @@ export default function SettingsPage() {
         </Section>
 
         {/* Data Management */}
-        <Section title="数据管理">
+        <Section title={t('settings.section.data')}>
           {importResult && (
             <div className="text-sm text-success bg-success/5 border border-success/20 rounded-lg px-3 py-2">
-              {importResult}
+              <div>{formatImportResult(importResult)}</div>
+              {importResult.warnings.length > 0 && (
+                <ul className="mt-2 space-y-1 text-warning">
+                  {importResult.warnings.map((warning, index) => (
+                    <li key={index}>{translateImportWarning(warning)}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
           <div className="flex items-center gap-3">
@@ -430,22 +445,22 @@ export default function SettingsPage() {
               className="flex items-center gap-2 px-4 py-2 text-sm rounded-lg border border-border text-muted hover:text-foreground hover:bg-card-hover transition-colors"
             >
               <Download className="w-4 h-4" />
-              导入配置
+              {t('settings.import_config')}
             </button>
             <button
               onClick={handleExport}
               className="flex items-center gap-2 px-4 py-2 text-sm rounded-lg border border-border text-muted hover:text-foreground hover:bg-card-hover transition-colors"
             >
               <Upload className="w-4 h-4" />
-              导出配置
+              {t('settings.export_config')}
             </button>
-            <span className="text-xs text-muted">管理网页快开和应用启动</span>
+            <span className="text-xs text-muted">{t('settings.manage_data_hint')}</span>
           </div>
         </Section>
 
         {/* Save indicator */}
         {saving && (
-          <div className="text-center text-xs text-muted">保存中...</div>
+          <div className="text-center text-xs text-muted">{t('settings.saving')}</div>
         )}
       </div>
 

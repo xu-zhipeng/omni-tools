@@ -66,12 +66,23 @@ pub enum ConflictStrategy {
     Duplicate,
 }
 
+/// 导入阶段只记录问题类型和上下文，界面根据当前语言展示。
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", content = "params", rename_all = "snake_case")]
+pub enum ImportWarning {
+    PlatformMismatch { source_platform: String, current_platform: &'static str },
+    AppPathMissing { name: String, path: String },
+    InvalidHotkey { name: String, hotkey: String },
+    AppTargetRequired { name: String },
+    AppImportFailed { name: String, error: String },
+}
+
 /// 导入结果
 #[derive(Debug, Clone, Serialize)]
 pub struct ImportResult {
     pub quick_links: ImportCounts,
     pub app_shortcuts: ImportCounts,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ImportWarning>,
 }
 
 /// 导入计数
@@ -90,7 +101,7 @@ pub struct ImportPreview {
     pub app_shortcuts: Vec<ImportPreviewItem>,
     pub total_quick_links: u32,
     pub total_app_shortcuts: u32,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ImportWarning>,
 }
 
 /// 导入预览单项

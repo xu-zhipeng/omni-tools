@@ -194,10 +194,7 @@ impl HotkeyAdapter for MacOsHotkeyAdapter {
             .map_err(|_| AppError::platform("快捷键注册表已损坏"))?;
 
         if registry.contains(&registration.accelerator) {
-            return Err(AppError::hotkey_conflict(format!(
-                "快捷键 `{}` 已在当前应用内注册",
-                registration.accelerator
-            )));
+            return Err(AppError::hotkey_conflict(&registration.accelerator));
         }
 
         registry.insert(registration.accelerator.clone());
@@ -302,14 +299,12 @@ mod paste_impl {
         let target = PASTE_TARGET.swap(0, Ordering::AcqRel);
         // CGEventPost 无返回值，发送前必须检查权限。
         if !unsafe { CGPreflightPostEventAccess() } {
-            return Err(AppError::permission_denied(
-                "内容已复制。请在“系统设置 → 隐私与安全性 → 辅助功能”中允许 Omni Tools，然后重试。",
-            ));
+            return Err(AppError::PasteAccessibilityRequired);
         }
 
         // 未捕获目标时不能把剪切板内容发给任意前台应用。
         if target == 0 {
-            return Err(AppError::platform("内容已复制，未找到原应用，请手动按 ⌘V 粘贴。"));
+            return Err(AppError::PasteTargetMissing);
         }
 
         let deadline = Instant::now() + Duration::from_millis(800);
@@ -323,9 +318,7 @@ mod paste_impl {
             was_frontmost = is_frontmost;
             std::thread::sleep(Duration::from_millis(25));
         }
-        Err(AppError::platform(
-            "内容已复制，原应用未恢复焦点。请切回原输入框按 ⌘V 粘贴。",
-        ))
+        Err(AppError::PasteFocusTimeout)
     }
 }
 
@@ -447,10 +440,7 @@ impl AppLauncher for MacOsAppLauncher {
             )));
         }
 
-        Err(AppError::validation(
-            "app_target",
-            "应用路径和平台标识不能同时为空",
-        ))
+        Err(AppError::AppTargetRequired)
     }
 }
 

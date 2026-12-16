@@ -7,7 +7,7 @@ use crate::errors::{AppError, AppResult};
 pub fn normalize_url(input: &str) -> AppResult<String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
-        return Err(AppError::validation("url", "URL 不能为空"));
+        return Err(AppError::Required { field: "url" });
     }
 
     let normalized = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
@@ -26,7 +26,7 @@ pub fn normalize_url(input: &str) -> AppResult<String> {
 
 pub fn validate_required_text(field: &'static str, value: &str) -> AppResult<()> {
     if value.trim().is_empty() {
-        return Err(AppError::validation(field, "不能为空"));
+        return Err(AppError::Required { field });
     }
 
     Ok(())
@@ -34,10 +34,7 @@ pub fn validate_required_text(field: &'static str, value: &str) -> AppResult<()>
 
 pub fn validate_text_length(field: &'static str, value: &str, max_length: usize) -> AppResult<()> {
     if value.chars().count() > max_length {
-        return Err(AppError::validation(
-            field,
-            format!("长度不能超过 {max_length} 个字符"),
-        ));
+        return Err(AppError::MaxLength { field, max_length });
     }
 
     Ok(())
@@ -46,7 +43,7 @@ pub fn validate_text_length(field: &'static str, value: &str, max_length: usize)
 pub fn validate_hotkey_format(input: &str) -> AppResult<()> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
-        return Err(AppError::validation("hotkey", "快捷键不能为空"));
+        return Err(AppError::HotkeyEmpty);
     }
 
     let parts: Vec<&str> = trimmed
@@ -56,30 +53,21 @@ pub fn validate_hotkey_format(input: &str) -> AppResult<()> {
         .collect();
 
     if parts.len() < 2 {
-        return Err(AppError::validation(
-            "hotkey",
-            "快捷键至少需要一个修饰键和一个主键",
-        ));
+        return Err(AppError::HotkeyMissingModifier);
     }
 
     if !parts[..parts.len() - 1]
         .iter()
         .any(|part| is_modifier_key(part))
     {
-        return Err(AppError::validation(
-            "hotkey",
-            "快捷键至少需要一个修饰键",
-        ));
+        return Err(AppError::HotkeyMissingModifier);
     }
 
     let key = parts
         .last()
-        .ok_or_else(|| AppError::validation("hotkey", "快捷键缺少主键"))?;
+        .ok_or(AppError::HotkeyMissingKey)?;
     if is_modifier_key(key) {
-        return Err(AppError::validation(
-            "hotkey",
-            "快捷键至少需要一个非修饰键作为主键",
-        ));
+        return Err(AppError::HotkeyMissingKey);
     }
 
     Ok(())
@@ -147,10 +135,7 @@ pub fn validate_app_target(app_path: Option<&str>, app_identifier: Option<&str>)
         .filter(|value| !value.is_empty());
 
     if normalized_path.is_none() && normalized_identifier.is_none() {
-        return Err(AppError::validation(
-            "app_target",
-            "应用路径和平台标识不能同时为空",
-        ));
+        return Err(AppError::AppTargetRequired);
     }
 
     if let Some(path) = normalized_path {

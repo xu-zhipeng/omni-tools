@@ -7,7 +7,8 @@ use state::AppState;
 use tauri::{Emitter, Manager, State};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use omni_core::CloseBehavior;
+use commands::{CommandError, CommandResult};
+use omni_core::{AppLanguage, CloseBehavior};
 use tracing::info;
 
 fn init_logging() {
@@ -28,30 +29,28 @@ fn hello(state: State<'_, AppState>) -> String {
 }
 
 #[tauri::command]
-fn get_settings(state: State<'_, AppState>) -> Result<omni_core::AppSettings, String> {
-    state.load_settings().map_err(|error| error.to_string())
+fn get_settings(state: State<'_, AppState>) -> CommandResult<omni_core::AppSettings> {
+    state.load_settings().map_err(Into::into)
 }
 
 #[tauri::command]
 fn update_settings(
-    _handle: tauri::AppHandle,
+    tray: State<'_, TrayLabels>,
     state: State<'_, AppState>,
     settings: omni_core::AppSettings,
-) -> Result<omni_core::AppSettings, String> {
-    let saved = state
-        .save_settings(&settings)
-        .map_err(|error| error.to_string())?;
+) -> CommandResult<omni_core::AppSettings> {
+    let saved = state.save_settings(&settings)?;
+    tray.update(saved.language);
     Ok(saved)
 }
 
 #[tauri::command]
 fn reset_settings(
-    _handle: tauri::AppHandle,
+    tray: State<'_, TrayLabels>,
     state: State<'_, AppState>,
-) -> Result<omni_core::AppSettings, String> {
-    let saved = state
-        .reset_settings()
-        .map_err(|error| error.to_string())?;
+) -> CommandResult<omni_core::AppSettings> {
+    let saved = state.reset_settings()?;
+    tray.update(saved.language);
     Ok(saved)
 }
 
@@ -61,13 +60,13 @@ fn exit_app(handle: tauri::AppHandle) {
 }
 
 #[tauri::command]
-fn hide_app(handle: tauri::AppHandle) -> Result<(), String> {
+fn hide_app(handle: tauri::AppHandle) -> CommandResult<()> {
     #[cfg(target_os = "macos")]
-    omni_platform::hide_application().map_err(|e| e.to_string())?;
+    omni_platform::hide_application()?;
 
     // 所有平台都隐藏窗口（macOS 上 NSApp.hide 已隐藏窗口，此处冗余但无害）
     if let Some(window) = handle.get_webview_window("main") {
-        window.hide().map_err(|e| e.to_string())?;
+        window.hide().map_err(|e| CommandError::detail("error.window.hide_failed", e))?;
     }
 
     Ok(())
@@ -88,13 +87,36 @@ fn set_hotkey_suppressed(state: State<'_, AppState>, suppressed: bool) {
 }
 
 #[tauri::command]
-fn check_accessibility_permission() -> Result<bool, String> {
-    omni_platform::check_accessibility_permission().map_err(|e| e.to_string())
+fn check_accessibility_permission() -> CommandResult<bool> {
+    omni_platform::check_accessibility_permission().map_err(Into::into)
 }
 
 #[tauri::command]
-fn open_accessibility_settings() -> Result<(), String> {
-    omni_platform::open_accessibility_settings().map_err(|e| e.to_string())
+fn open_accessibility_settings() -> CommandResult<()> {
+    omni_platform::open_accessibility_settings().map_err(Into::into)
+}
+
+struct TrayLabels {
+    show: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+impl TrayLabels {
+    fn update(&self, language: AppLanguage) {
+        let (show, quit) = tray_labels(language);
+        for (item, label) in [(&self.show, show), (&self.quit, quit)] {
+            if let Err(error) = item.set_text(label) {
+                tracing::warn!(%error, "更新托盘菜单语言失败");
+            }
+        }
+    }
+}
+
+fn tray_labels(language: AppLanguage) -> (&'static str, &'static str) {
+    match language {
+        AppLanguage::ZhCn => ("打开主窗口", "退出"),
+        AppLanguage::EnUs => ("Show main window", "Quit"),
+    }
 }
 
 fn main() {
@@ -169,9 +191,12 @@ fn main() {
             });
 
             // 设置系统托盘图标
-            let show = MenuItem::with_id(app, "show", "打开主窗口", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+            let language = app.state::<AppState>().load_settings()?.language;
+            let (show_label, quit_label) = tray_labels(language);
+            let show = MenuItem::with_id(app, "show", show_label, true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
+            app.manage(TrayLabels { show, quit });
 
             let icon = app.default_window_icon().cloned()
                 .expect("default window icon must be set");

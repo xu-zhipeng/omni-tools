@@ -265,10 +265,7 @@ impl HotkeyAdapter for LinuxHotkeyAdapter {
             .lock()
             .map_err(|_| AppError::platform("快捷键注册表已损坏"))?;
         if registry.contains(&registration.accelerator) {
-            return Err(AppError::hotkey_conflict(format!(
-                "快捷键 `{}` 已在当前应用内注册",
-                registration.accelerator
-            )));
+            return Err(AppError::hotkey_conflict(&registration.accelerator));
         }
         registry.insert(registration.accelerator.clone());
         Ok(())
@@ -429,10 +426,7 @@ impl AppLauncher for LinuxAppLauncher {
             return Ok(());
         }
 
-        Err(AppError::validation(
-            "app_target",
-            "应用路径和桌面标识不能同时为空",
-        ))
+        Err(AppError::AppTargetRequired)
     }
 }
 

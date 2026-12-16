@@ -76,6 +76,7 @@ impl SearchService<'_> {
                             omni_core::ClipboardContentType::Text => "文本",
                         }
                     ),
+                    clipboard_type: Some(item.content_type),
                     icon_path: if is_image { item.image_path } else { None },
                     score,
                     action: SearchAction::CopyClipboard,
@@ -112,6 +113,7 @@ impl SearchService<'_> {
                     id: item.id,
                     result_type: SearchResultType::QuickLink,
                     title: item.name,
+                    clipboard_type: None,
                     subtitle: item.url,
                     icon_path: item.icon_path,
                     score,
@@ -149,6 +151,7 @@ impl SearchService<'_> {
                     id: item.id,
                     result_type: SearchResultType::AppShortcut,
                     title: item.name,
+                    clipboard_type: None,
                     subtitle: item.app_path.or(item.app_identifier).unwrap_or_default(),
                     icon_path: item.icon_path,
                     score,

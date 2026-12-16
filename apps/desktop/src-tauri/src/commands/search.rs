@@ -1,3 +1,4 @@
+use super::{CommandError, CommandResult};
 use tauri::State;
 
 use crate::state::AppState;
@@ -9,7 +10,7 @@ pub fn search_all(
     query: String,
     scope: String,
     limit: Option<usize>,
-) -> Result<Vec<SearchResult>, String> {
+) -> CommandResult<Vec<SearchResult>> {
     let repositories = state.repositories()?;
 
     let parsed_scope = match scope.as_str() {
@@ -27,13 +28,12 @@ pub fn search_all(
 
     let settings = state
         .settings_service
-        .load_or_initialize(&repositories, state.platform)
-        .map_err(|e| e.to_string())?;
+        .load_or_initialize(&repositories, state.platform)?;
 
     state
         .search_service()
         .search(&search_query, &repositories, &settings)
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }
 
 #[tauri::command(async)]
@@ -42,15 +42,15 @@ pub fn execute_search_result(
     result_id: String,
     result_type: String,
     auto_paste: Option<bool>,
-) -> Result<(), String> {
+) -> CommandResult<()> {
     let action = match result_type.as_str() {
         "clipboard" => omni_core::SearchAction::CopyClipboard,
         "quick_link" | "quicklink" => omni_core::SearchAction::OpenUrl,
         "app_shortcut" | "appshortcut" => omni_core::SearchAction::LaunchApp,
-        _ => return Err("未知搜索结果类型".to_string()),
+        _ => return Err(CommandError::new("error.search.unknown_result_type", serde_json::Value::Null)),
     };
 
-    let settings = state.load_settings().map_err(|e| e.to_string())?;
+    let settings = state.load_settings()?;
 
     state
         .search_service()
@@ -61,5 +61,5 @@ pub fn execute_search_result(
             || state.database.repositories(),
             &settings.quick_link,
         )
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }

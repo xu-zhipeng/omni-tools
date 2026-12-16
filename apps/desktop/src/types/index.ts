@@ -15,6 +15,17 @@ export type EmptySearchMode = 'recent' | 'frequent' | 'config_order';
 
 export type CloseBehavior = 'ask' | 'exit' | 'hide_to_tray';
 
+// --- Backend Errors ---
+export interface AppErrorPayload {
+  message_key: string;
+  params: Record<string, string> | null;
+}
+
+export interface ImportWarning {
+  kind: 'platform_mismatch' | 'app_path_missing' | 'invalid_hotkey' | 'app_target_required' | 'app_import_failed';
+  params: Record<string, string>;
+}
+
 // --- Domain Models ---
 export interface ClipboardItem {
   id: string;
@@ -118,6 +129,7 @@ export interface SearchResult {
   result_type: SearchResultType;
   title: string;
   subtitle: string;
+  clipboard_type?: ClipboardContentType;
   icon_path: string | null;
   score: number;
   action: SearchAction;
@@ -196,7 +208,7 @@ export type ConflictStrategy = 'skip' | 'overwrite' | 'duplicate';
 export interface ImportResult {
   quick_links: ImportCounts;
   app_shortcuts: ImportCounts;
-  warnings: string[];
+  warnings: ImportWarning[];
 }
 
 export interface ImportCounts {
@@ -211,7 +223,7 @@ export interface ImportPreview {
   app_shortcuts: ImportPreviewItem[];
   total_quick_links: number;
   total_app_shortcuts: number;
-  warnings: string[];
+  warnings: ImportWarning[];
 }
 
 export interface ImportPreviewItem {

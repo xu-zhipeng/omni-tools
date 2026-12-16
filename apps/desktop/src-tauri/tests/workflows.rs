@@ -87,6 +87,33 @@ fn conflicting_hotkeys_roll_back_settings() -> AppResult<()> {
 }
 
 #[test]
+fn import_warnings_keep_context_without_translating_user_data() -> AppResult<()> {
+    let db = open_in_memory_database()?;
+    let (links, apps) = shortcuts();
+    let mut input = manifest();
+    input.platform = "windows".into();
+    input.app_shortcuts[0].name = "编辑器 {test}".into();
+    input.app_shortcuts[0].hotkey = Some("Space".into());
+    let result = transfer::import_shortcuts(
+        &db.repositories()?,
+        &links,
+        &apps,
+        input,
+        ConflictStrategy::Skip,
+        TargetPlatform::MacOs,
+    )?;
+    assert_eq!(result.app_shortcuts.errors, 1);
+    assert_eq!(
+        serde_json::json!(result.warnings),
+        serde_json::json!([
+            {"kind":"invalid_hotkey", "params":{"name":"编辑器 {test}", "hotkey":"Space"}},
+            {"kind":"platform_mismatch", "params":{"source_platform":"windows", "current_platform":"macos"}}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 fn preview_and_import_agree_on_conflicts() -> AppResult<()> {
     let db = open_in_memory_database()?;
     let (links, apps) = shortcuts();
@@ -175,6 +202,8 @@ fn search_ranks_filters_and_executes_all_sources() -> AppResult<()> {
             SearchAction::LaunchApp
         ]
     );
+    assert_eq!(results[0].clipboard_type, None);
+    assert_eq!(results[1].clipboard_type, Some(omni_core::ClipboardContentType::Text));
     for result in results {
         search.execute(
             result.action,

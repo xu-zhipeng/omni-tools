@@ -1,3 +1,4 @@
+use super::CommandResult;
 use tauri::State;
 
 use crate::state::AppState;
@@ -12,7 +13,7 @@ pub fn list_app_shortcuts(
     enabled_only: Option<bool>,
     limit: Option<usize>,
     offset: Option<usize>,
-) -> Result<Vec<AppShortcut>, String> {
+) -> CommandResult<Vec<AppShortcut>> {
     let repositories = state.repositories()?;
     state
         .app_shortcut_service
@@ -24,17 +25,17 @@ pub fn list_app_shortcuts(
             limit.unwrap_or(50),
             offset.unwrap_or(0),
         )
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }
 
 #[tauri::command]
 pub fn create_app_shortcut(
     state: State<'_, AppState>,
     input: CreateAppShortcutInput,
-) -> Result<AppShortcut, String> {
+) -> CommandResult<AppShortcut> {
     state
         .with_hotkey_update(|repositories| state.app_shortcut_service.create(repositories, input))
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -42,12 +43,11 @@ pub fn update_app_shortcut(
     state: State<'_, AppState>,
     id: String,
     input: UpdateAppShortcutInput,
-) -> Result<AppShortcut, String> {
+) -> CommandResult<AppShortcut> {
     let (updated, unused_icon) = state
         .with_hotkey_update(|repositories| {
             state.app_shortcut_service.update(repositories, &id, input)
-        })
-        .map_err(|e| e.to_string())?;
+        })?;
     remove_unused_icon(unused_icon);
     Ok(updated)
 }
@@ -56,10 +56,9 @@ pub fn update_app_shortcut(
 pub fn delete_app_shortcut(
     state: State<'_, AppState>,
     id: String,
-) -> Result<(), String> {
+) -> CommandResult<()> {
     let unused_icon = state
-        .with_hotkey_update(|repositories| state.app_shortcut_service.delete(repositories, &id))
-        .map_err(|e| e.to_string())?;
+        .with_hotkey_update(|repositories| state.app_shortcut_service.delete(repositories, &id))?;
     remove_unused_icon(unused_icon);
     Ok(())
 }
@@ -76,24 +75,24 @@ fn remove_unused_icon(path: Option<String>) {
 pub fn launch_app_shortcut(
     state: State<'_, AppState>,
     id: String,
-) -> Result<AppShortcut, String> {
+) -> CommandResult<AppShortcut> {
     let repositories = state.repositories()?;
     state
         .app_shortcut_service
         .launch(&repositories, &id)
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }
 
 #[tauri::command]
 pub fn validate_app_shortcut_path(
     app_path: Option<String>,
     app_identifier: Option<String>,
-) -> Result<(), String> {
+) -> CommandResult<()> {
     omni_core::validation::validate_app_target(
         app_path.as_deref(),
         app_identifier.as_deref(),
     )
-    .map_err(|e| e.to_string())
+    .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -101,9 +100,9 @@ pub fn read_app_metadata(
     state: State<'_, AppState>,
     app_path: Option<String>,
     app_identifier: Option<String>,
-) -> Result<AppMetadata, String> {
+) -> CommandResult<AppMetadata> {
     state
         .app_shortcut_service
         .read_metadata(app_path.as_deref(), app_identifier.as_deref())
-        .map_err(|e| e.to_string())
+        .map_err(Into::into)
 }

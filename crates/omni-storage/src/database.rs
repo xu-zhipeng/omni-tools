@@ -30,7 +30,7 @@ impl Database {
         let connection = self
             .connection
             .lock()
-            .map_err(|_| AppError::database("数据库连接状态异常"))?;
+            .map_err(|_| AppError::DatabaseUnavailable)?;
         Ok(Repositories { connection })
     }
 }

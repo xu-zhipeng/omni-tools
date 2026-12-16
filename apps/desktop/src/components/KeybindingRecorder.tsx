@@ -11,6 +11,8 @@ import {
     isValidAcceleratorCandidate,
     normalizeModifierGesture,
 } from '../utils/keys';
+import { translateError } from '../services/i18n';
+import { useTranslation } from '../hooks/useTranslation';
 
 interface Props {
     value: string | null;
@@ -24,18 +26,16 @@ function formatKeys(e: KeyboardEvent): string {
     return formatAccelerator(e);
 }
 
-async function remindAccessibilityPermissionIfNeeded(accelerator: string): Promise<boolean> {
+async function remindAccessibilityPermissionIfNeeded(accelerator: string, message: string): Promise<boolean> {
     if (!isModifierGesture(accelerator)) return true;
 
-    const trusted = await checkAccessibilityPermission().catch((e: any) => {
-        window.alert(typeof e === 'string' ? e : '检查失败，请重试');
+    const trusted = await checkAccessibilityPermission().catch(error => {
+        window.alert(translateError(error, 'api.accessibility.check_failed'));
         return false;
     });
     if (trusted) return true;
 
-    const shouldOpen = window.confirm(
-        '该快捷键需要辅助功能权限。\n\n你设置的是仅由修饰键组成的快捷键，macOS 需要授权 Omni Tools 监听这类按键手势。\n\n是否打开“系统设置 → 隐私与安全性 → 辅助功能”？',
-    );
+    const shouldOpen = window.confirm(message);
     if (shouldOpen) {
         await openAccessibilitySettings().catch(() => {});
     }
@@ -45,12 +45,13 @@ async function remindAccessibilityPermissionIfNeeded(accelerator: string): Promi
 export default function KeybindingRecorder({
                                                value,
                                                onChange,
-                                               placeholder = '点击设置快捷键',
+                                               placeholder,
                                            }: Props) {
     const [recording, setRecording] = useState(false);
     const [tempKeys, setTempKeys] = useState('');
     const capturedKeys = useRef('');
     const containerRef = useRef<HTMLDivElement>(null);
+    const t = useTranslation();
     // 用 ref 同步追踪录制状态，确保组件卸载时能正确清理（#2B unmount 边缘情况）
     const recordingRef = useRef(false);
 
@@ -95,7 +96,10 @@ export default function KeybindingRecorder({
             await setHotkeySuppressed(false);
             // 保存本次录制的键
             if (capturedKeys.current) {
-                const canSave = await remindAccessibilityPermissionIfNeeded(capturedKeys.current);
+                const canSave = await remindAccessibilityPermissionIfNeeded(
+                    capturedKeys.current,
+                    t('keybinding.accessibility_required'),
+                );
                 if (canSave) {
                     onChange(capturedKeys.current);
                 }
@@ -122,8 +126,8 @@ export default function KeybindingRecorder({
     };
 
     const displayText = recording
-        ? tempKeys || '按下快捷键组合...'
-        : value || placeholder;
+        ? tempKeys || t('keybinding.press_combo')
+        : value || placeholder || t('keybinding.placeholder');
 
     return (
         <div className="flex items-center gap-2">
@@ -151,7 +155,7 @@ export default function KeybindingRecorder({
                             ? 'text-danger hover:text-red-400'
                             : 'text-muted hover:text-foreground'
                     }`}
-                    title={recording ? '结束录制' : '录制快捷键'}
+                    title={recording ? t('keybinding.stop_recording') : t('keybinding.start_recording')}
                 >
                     {recording ? (
                         <Square className="w-3.5 h-3.5" fill="currentColor" />
@@ -166,7 +170,7 @@ export default function KeybindingRecorder({
                     type="button"
                     onClick={handleClear}
                     className="p-1.5 rounded-lg text-muted hover:text-danger hover:bg-card-hover transition-colors"
-                    title="清除快捷键"
+                    title={t('keybinding.clear')}
                 >
                     <X className="w-4 h-4" />
                 </button>

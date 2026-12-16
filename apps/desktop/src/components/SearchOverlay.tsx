@@ -12,6 +12,8 @@ import {
   pasteAfterHide,
   getSettings,
 } from "../services/api";
+import { useTranslation } from "../hooks/useTranslation";
+import { translateError } from "../services/i18n";
 import type { SearchResult, SearchScope } from "../types";
 
 const IMAGE_EXT_RE = /\.(png|jpg|jpeg|ico|bmp|gif|svg)$/i;
@@ -27,25 +29,26 @@ const typeIcons: Record<string, typeof ClipboardList> = {
   app_shortcut: Terminal,
 };
 
-const typeLabels: Record<string, string> = {
-  clipboard: "剪切板",
-  quick_link: "网页快开",
-  app_shortcut: "应用启动",
-};
-
-function formatTime(iso: string | null): string {
+function formatTime(iso: string | null, t: ReturnType<typeof useTranslation>): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (isNaN(d.getTime())) return "";
   const now = new Date();
   const diffMs = now.getTime() - d.getTime();
   const mins = Math.floor(diffMs / 60000);
-  if (mins < 1) return "刚刚";
-  if (mins < 60) return `${mins}分钟前`;
+  if (mins < 1) return t('time.just_now');
+  if (mins < 60) return t('time.minutes_ago', { count: String(mins) });
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}小时前`;
+  if (hrs < 24) return t('time.hours_ago', { count: String(hrs) });
   const days = Math.floor(hrs / 24);
-  return `${days}天前`;
+  return t('time.days_ago', { count: String(days) });
+}
+
+function formatSubtitle(item: SearchResult, t: ReturnType<typeof useTranslation>): string {
+  if (item.clipboard_type) {
+    return t('search.subtitle.clipboard', { content_type: t(`clipboard.type.${item.clipboard_type}`) });
+  }
+  return item.subtitle;
 }
 
 export default function SearchOverlay({
@@ -55,10 +58,11 @@ export default function SearchOverlay({
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [defaultScope, setDefaultScope] = useState<SearchScope>(propScope ?? "all");
   const inputRef = useRef<HTMLInputElement>(null);
   const searchTimeout = useRef<ReturnType<typeof setTimeout>>();
+  const [error, setError] = useState<string | null>(null);
+  const t = useTranslation();
 
   // 加载设置中的默认搜索范围
   useEffect(() => {
@@ -75,8 +79,8 @@ export default function SearchOverlay({
           const res = await searchAll(q, defaultScope);
           setResults(res);
           setSelectedIndex(0);
-        } catch (e: any) {
-          setError(typeof e === "string" ? e : e?.message || "搜索失败");
+        } catch (error) {
+          setError(translateError(error, 'api.search.search_failed'));
         } finally {
           setLoading(false);
         }
@@ -122,8 +126,8 @@ export default function SearchOverlay({
         // 非剪切板项：正常执行
         await executeSearchResult(item.id, item.result_type, false);
       }
-    } catch (e: any) {
-      setError(typeof e === "string" ? e : e?.message || "执行失败");
+    } catch (error) {
+      setError(translateError(error, 'api.search.execute_failed'));
     }
   };
 
@@ -161,25 +165,25 @@ export default function SearchOverlay({
             <input
                 ref={inputRef}
                 className="flex-1 bg-transparent text-base outline-none focus-visible:outline-none border-0 p-0 text-foreground placeholder:text-muted"
-                placeholder="搜索剪切板、网页快开、应用..."
+                placeholder={t('search.placeholder')}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={handleKeyDown}
             />
             <span className="text-[11px] text-muted px-2 py-1 rounded-lg bg-surface/60">
-            esc 关闭
+            {t('search.hint.close')}
           </span>
           </div>
         </div>
 
         {/* Loading / Error */}
-        {loading && <div className="px-5 py-3 text-sm text-muted">搜索中...</div>}
-        {error && <div className="px-5 py-3 text-sm text-danger">{error}</div>}
+        {loading && <div className="px-5 py-3 text-sm text-muted">{t('search.loading')}</div>}
+        {error && <div role="alert" className="px-5 py-3 text-sm text-danger">{error}</div>}
 
         {/* Empty state */}
         {!loading && !error && results.length === 0 && (
             <div className="flex-1 flex items-center justify-center text-muted text-sm">
-              {query ? "未找到匹配结果" : "暂无数据"}
+              {query ? t('search.no_results') : t('search.empty')}
             </div>
         )}
 
@@ -189,7 +193,7 @@ export default function SearchOverlay({
               {sortedGroupEntries.map(([type, items]) => (
                   <div key={type}>
                     <div className="flex items-center gap-2 px-2 py-2 text-xs text-muted font-medium">
-                      {typeLabels[type] || type}
+                      {t(`search.type.${type}`)}
                       <span className="text-xs">({items.length})</span>
                     </div>
                     {items.map((item) => {
@@ -239,12 +243,12 @@ export default function SearchOverlay({
                               <div
                                   className={`text-sm truncate ${isSelected ? "text-white" : ""}`}
                               >
-                                {item.title}
+                                {item.clipboard_type === 'image' ? t('clipboard.image_alt') : item.title}
                               </div>
                               <div
                                   className={`text-xs truncate ${isSelected ? "text-white/70" : "text-muted"}`}
                               >
-                                {item.subtitle}
+                                {formatSubtitle(item, t)}
                               </div>
                             </div>
                             <div
@@ -252,6 +256,7 @@ export default function SearchOverlay({
                             >
                               {formatTime(
                                   item.id.startsWith("clip_") ? item.id.slice(5) : null,
+                                  t,
                               )}
                             </div>
                           </div>
@@ -264,9 +269,9 @@ export default function SearchOverlay({
 
         {/* Footer hint */}
         <div className="flex items-center gap-4 px-5 py-2.5 border-t border-border text-xs text-muted">
-          <span>↑↓ 选择</span>
-          <span>⏎ 执行</span>
-          <span>esc 关闭</span>
+          <span>{t('search.hint.select')}</span>
+          <span>{t('search.hint.execute')}</span>
+          <span>{t('search.hint.close')}</span>
         </div>
       </div>
   );
