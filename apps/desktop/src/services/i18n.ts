@@ -367,7 +367,7 @@ const enUs: Record<keyof typeof zhCn, string> = {
   'quick_link.empty': 'No quick links',
   'quick_link.confirm_delete': 'Delete this link?',
   'quick_link.name_placeholder': 'Link name',
-  'quick_link.open_count': 'Used {count} times',
+  'quick_link.open_count': 'Opens ({count})',
   'quick_link.fetch_icon': 'Fetch icon',
   'app_shortcut.search_placeholder': 'Search app launcher...',
   'app_shortcut.add': 'Add app shortcut',
@@ -387,7 +387,7 @@ const enUs: Record<keyof typeof zhCn, string> = {
   'app_shortcut.browse_app': 'Browse app',
   'app_shortcut.missing_path': 'No path specified',
   'app_shortcut.launch': 'Launch',
-  'app_shortcut.launch_count': 'Launched {count} times',
+  'app_shortcut.launch_count': 'Launches ({count})',
   'search.placeholder': 'Search clipboard, quick links, apps...',
   'search.loading': 'Searching...',
   'search.empty': 'No data',
@@ -495,6 +495,20 @@ export function translate(key: string, params?: TranslationParams): string {
   const template = translations[currentLanguage][key] ?? key;
   if (!params) return template;
   return template.replace(/\{(\w+)\}/g, (_, name: string) => params[name] ?? `{${name}}`);
+}
+
+export function formatClipboardTime(iso: string): string {
+  const updatedAt = Date.parse(iso);
+  if (Number.isNaN(updatedAt)) return '';
+
+  const minutes = Math.floor((Date.now() - updatedAt) / 60_000);
+  if (minutes < 1) return translate('time.just_now');
+  if (minutes < 60) return translate('time.minutes_ago', { count: String(minutes) });
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return translate('time.hours_ago', { count: String(hours) });
+  const days = Math.floor(hours / 24);
+  if (days < 7) return translate('time.days_ago', { count: String(days) });
+  return new Date(updatedAt).toLocaleDateString(currentLanguage);
 }
 
 export function translateError(error: unknown, fallbackKey: string): string {

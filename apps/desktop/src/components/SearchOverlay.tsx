@@ -13,7 +13,7 @@ import {
   getSettings,
 } from "../services/api";
 import { useTranslation } from "../hooks/useTranslation";
-import { translateError } from "../services/i18n";
+import { formatClipboardTime, translateError } from "../services/i18n";
 import type { SearchResult, SearchScope } from "../types";
 
 const IMAGE_EXT_RE = /\.(png|jpg|jpeg|ico|bmp|gif|svg)$/i;
@@ -28,21 +28,6 @@ const typeIcons: Record<string, typeof ClipboardList> = {
   quick_link: Globe,
   app_shortcut: Terminal,
 };
-
-function formatTime(iso: string | null, t: ReturnType<typeof useTranslation>): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return "";
-  const now = new Date();
-  const diffMs = now.getTime() - d.getTime();
-  const mins = Math.floor(diffMs / 60000);
-  if (mins < 1) return t('time.just_now');
-  if (mins < 60) return t('time.minutes_ago', { count: String(mins) });
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return t('time.hours_ago', { count: String(hrs) });
-  const days = Math.floor(hrs / 24);
-  return t('time.days_ago', { count: String(days) });
-}
 
 function formatSubtitle(item: SearchResult, t: ReturnType<typeof useTranslation>): string {
   if (item.clipboard_type) {
@@ -251,14 +236,11 @@ export default function SearchOverlay({
                                 {formatSubtitle(item, t)}
                               </div>
                             </div>
-                            <div
-                                className={`text-xs shrink-0 ${isSelected ? "text-white/70" : "text-muted"}`}
-                            >
-                              {formatTime(
-                                  item.id.startsWith("clip_") ? item.id.slice(5) : null,
-                                  t,
-                              )}
-                            </div>
+                            {item.clipboard_updated_at && (
+                              <div className={`text-xs shrink-0 ${isSelected ? "text-white/70" : "text-muted"}`}>
+                                {formatClipboardTime(item.clipboard_updated_at)}
+                              </div>
+                            )}
                           </div>
                       );
                     })}

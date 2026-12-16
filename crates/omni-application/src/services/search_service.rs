@@ -77,6 +77,7 @@ impl SearchService<'_> {
                         }
                     ),
                     clipboard_type: Some(item.content_type),
+                    clipboard_updated_at: Some(item.updated_at),
                     icon_path: if is_image { item.image_path } else { None },
                     score,
                     action: SearchAction::CopyClipboard,
@@ -114,6 +115,7 @@ impl SearchService<'_> {
                     result_type: SearchResultType::QuickLink,
                     title: item.name,
                     clipboard_type: None,
+                    clipboard_updated_at: None,
                     subtitle: item.url,
                     icon_path: item.icon_path,
                     score,
@@ -152,6 +154,7 @@ impl SearchService<'_> {
                     result_type: SearchResultType::AppShortcut,
                     title: item.name,
                     clipboard_type: None,
+                    clipboard_updated_at: None,
                     subtitle: item.app_path.or(item.app_identifier).unwrap_or_default(),
                     icon_path: item.icon_path,
                     score,

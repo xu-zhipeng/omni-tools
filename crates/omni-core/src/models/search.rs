@@ -33,6 +33,8 @@ pub struct SearchResult {
     pub subtitle: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clipboard_type: Option<super::ClipboardContentType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clipboard_updated_at: Option<chrono::DateTime<chrono::Utc>>,
     pub icon_path: Option<String>,
     pub score: f64,
     pub action: SearchAction,

@@ -14,7 +14,7 @@ import {
   setClipboardPaused,
 } from '../services/api';
 import type { ClipboardItem } from '../types';
-import { translateError } from '../services/i18n';
+import { formatClipboardTime, translateError } from '../services/i18n';
 import { useTranslation } from '../hooks/useTranslation';
 
 export default function ClipboardPage() {
@@ -190,7 +190,7 @@ export default function ClipboardPage() {
                   <div className="flex items-center gap-3 mt-1 text-xs text-muted">
                     <span className={typeColor(item.content_type)}>{t(`clipboard.type.${item.content_type}`)}</span>
                     {item.source_app && <span>{item.source_app}</span>}
-                    <span className="flex items-center gap-1"><Clock className="w-3 h-3" />{formatTime(item.updated_at, t)}</span>
+                    <span className="flex items-center gap-1"><Clock className="w-3 h-3" />{formatClipboardTime(item.updated_at)}</span>
                     {item.use_count > 1 && <span>{t('clipboard.use_count', { count: String(item.use_count) })}</span>}
                   </div>
                 </div>
@@ -224,18 +224,4 @@ function FilterChip({ active, onClick, children }: { active: boolean; onClick: (
         {children}
       </button>
   );
-}
-
-function formatTime(iso: string, t: ReturnType<typeof useTranslation>): string {
-  const d = new Date(iso);
-  const now = new Date();
-  const diffMs = now.getTime() - d.getTime();
-  const mins = Math.floor(diffMs / 60000);
-  if (mins < 1) return t('time.just_now');
-  if (mins < 60) return t('time.minutes_ago', { count: String(mins) });
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return t('time.hours_ago', { count: String(hrs) });
-  const days = Math.floor(hrs / 24);
-  if (days < 7) return t('time.days_ago', { count: String(days) });
-  return d.toLocaleDateString(document.documentElement.lang);
 }

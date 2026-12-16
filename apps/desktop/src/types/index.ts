@@ -130,6 +130,7 @@ export interface SearchResult {
   title: string;
   subtitle: string;
   clipboard_type?: ClipboardContentType;
+  clipboard_updated_at?: string;
   icon_path: string | null;
   score: number;
   action: SearchAction;

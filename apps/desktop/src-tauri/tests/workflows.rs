@@ -182,11 +182,13 @@ fn search_ranks_filters_and_executes_all_sources() -> AppResult<()> {
         quick_link: &links,
         app_shortcut: &apps,
     };
+    let mut recorded_at = None;
     for count in 1..=2 {
         let item = clipboard
             .record_if_new(&db.repositories()?, &settings.clipboard)?
             .unwrap();
         assert_eq!(item.use_count, count);
+        recorded_at = Some(item.updated_at);
     }
     let mut query = SearchQuery {
         query: " example ".into(),
@@ -203,6 +205,8 @@ fn search_ranks_filters_and_executes_all_sources() -> AppResult<()> {
         ]
     );
     assert_eq!(results[0].clipboard_type, None);
+    assert_eq!(results[0].clipboard_updated_at, None);
+    assert_eq!(results[1].clipboard_updated_at, recorded_at);
     assert_eq!(results[1].clipboard_type, Some(omni_core::ClipboardContentType::Text));
     for result in results {
         search.execute(
