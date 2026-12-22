@@ -93,15 +93,22 @@ jobs:
           sha256sum "${files[@]}" > SHA256SUMS.txt
           files+=(SHA256SUMS.txt)
 
-          if gh release view "$TAG" > /dev/null; then
+          if [[ "$TAG" == preview ]]; then
+            built_at="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S +08:00')"
+            preview_notes=$(printf "手动构建，重复打包时更新。\n\n- Commit: %s\n- 构建时间: %s\n- Run: #%s (attempt %s)" \
+              "$GITHUB_SHA" "$built_at" "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_ATTEMPT")
+          fi
+
+          if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "${files[@]}" --clobber
             if [[ "$TAG" == preview ]]; then
               gh api --method PATCH "repos/$GH_REPO/git/refs/tags/preview" \
                 -f sha="$GITHUB_SHA" -F force=true
+              gh release edit preview --notes "$preview_notes"
             fi
           elif [[ "$TAG" == preview ]]; then
             gh release create preview "${files[@]}" --target "$GITHUB_SHA" \
-              --prerelease --title "Omni Tools Preview" --notes "手动构建，重复打包时更新。"
+              --prerelease --title "Omni Tools Preview" --notes "$preview_notes"
           else
             gh release create "$TAG" "${files[@]}" --verify-tag \
               --title "Omni Tools $TAG" --generate-notes
